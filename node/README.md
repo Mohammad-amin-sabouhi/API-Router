@@ -70,6 +70,9 @@ node server.js [--port 8787] [--host 0.0.0.0] [--data ./data]
 | `UPDATE_INTERVAL_HOURS` | `6` | فاصله‌ی بررسی دوره‌ای به‌روزرسانی |
 | `UPDATE_REPO` / `UPDATE_BRANCH` | `Mohammad-amin-sabouhi/API-Router` / `main` | ریپو و شاخه‌ی مبدأ به‌روزرسانی |
 | `UPDATE_RESTART=0` | — | اعمال فایل‌ها بدون راه‌اندازی مجدد (برای supervisor) |
+| `OPENCODE_ZEN_BASE` | `https://opencode.ai/zen/v1` | آدرس سرویس opencode Zen برای فهرست مدل‌های رایگان |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | آدرس سرور Ollama برای تشخیص مدل‌های محلی |
+| `CODEX_HOME` / `HERMES_HOME` | `~/.codex` / `~/.hermes` | مسیر جایگزین تنظیمات Codex / Hermes |
 
 نمونه:
 
@@ -93,6 +96,21 @@ node server.js --tunnel --open
 - **رله:** یک Worker را با `RELAY_TOKEN` مستقر کنید و در پنل → تنظیمات → «رله و پروکسی خروجی» آدرس Worker و توکن را وارد و «استفاده از رله» را فعال کنید. دکمه‌ی «تست رله» اتصال و توکن را بررسی می‌کند.
 - **رله‌کردن به این Node:** با ست‌کردن `RELAY_TOKEN` روی Node، مسیر `/api/relay` روی همین سرور فعال می‌شود (با هدر `X-Relay-Token` یا `Authorization: Bearer`).
 
+## سیستم و ایجنت‌ها (تشخیص ایجنت‌های کدنویسی و مدل‌های محلی)
+
+در پنل → صفحه‌ی **«سیستم و ایجنت‌ها»** (فقط نسخه‌ی Node؛ روی Worker پیام «فقط نسخه‌ی Node» نمایش داده می‌شود):
+
+- **تشخیص ایجنت‌ها:** Claude Code، Codex، Cline، opencode، DeepSeek Harness، Hermes و Antigravity — نصب بودن، پلن/حساب (Max 20x، Pro، Team و…)، ایمیل، مدل پیش‌فرض و پرووایدرهای پیکربندی‌شده.
+- **اتصال یک‌کلیکی:** کلیدهای API و پرووایدرهای موجود در فایل‌های تنظیمات ایجنت‌ها (مثل `~/.claude/settings.json`، `~/.codex/auth.json` و `config.toml`، `~/.cline/data/settings/providers.json`، `~/.config/opencode/opencode.json`، `~/.dsh/.credentials.yaml`، `config.yaml` و `.env` هرمس) به روتر اضافه می‌شوند؛ پرووایدر تکراری ساخته نمی‌شود و کلیدها/مدل‌های جدید به همان پرووایدر اضافه می‌شوند.
+- **مدل‌های رایگان opencode Zen:** دکمه‌ی «افزودن مدل‌های رایگان» فهرست زنده‌ی `https://opencode.ai/zen/v1/models` را می‌گیرد و پرووایدر `opencode Zen (free)` را با کلید عمومی یا کلید `auth.json` می‌سازد.
+- **سرورهای مدل محلی:** Ollama (`11434`)، LM Studio (`1234`)، llama.cpp (`8080`)، vLLM (`8000`)، Jan (`1337`)، GPT4All (`4891`)، KoboldCpp (`5001`) و text-generation-webui (`5000`) بررسی و با یک کلیک به‌عنوان پرووایدر لوکال اضافه می‌شوند.
+- **مدل‌های روی دیسک:** Ollama (manifestها)، LM Studio (`.gguf`)، کش HuggingFace و GPT4All.
+- **امنیت:** پاسخ اسکن هرگز کلید خام را برنمی‌گرداند؛ پلن‌های فقط-OAuth فقط نمایش داده می‌شوند و توکن OAuth منتقل نمی‌شود.
+
+متغیرهای محیطی مرتبط: `OPENCODE_ZEN_BASE` (تغییر آدرس Zen)، `OLLAMA_HOST` (آدرس Ollama)، `CODEX_HOME`، `HERMES_HOME`، `OLLAMA_MODELS`.
+
+---
+
 ## به‌روزرسانی خودکار
 
 - در **هر بار اجرا** (و هر ۶ ساعت در حین اجرا) نسخه/کامیت جدید از GitHub بررسی می‌شود؛ اگر نسخه‌ی جدیدتر باشد، آرشیو دانلود و فایل‌های برنامه جایگزین می‌شوند (پوشه‌ی `data/` دست‌نخورده می‌ماند) و برنامه خودکار راه‌اندازی مجدد می‌شود. اگر درخواستی در جریان باشد، راه‌اندازی مجدد به پایان آن موکول می‌شود.
@@ -107,6 +125,7 @@ node server.js --tunnel --open
 - **تست سلامت خودکار** و پاکسازی لاگ هر ساعت داخلی اجرا می‌شود (بازه‌ی واقعی از تنظیمات پنل خوانده می‌شود).
 - **مدل‌های رایگان**: کانال Pollinations خودکار ساخته می‌شود (بدون کلید). بایندینگ Cloudflare AI روی Node موجود نیست، اما می‌توانید چند اکانت Cloudflare را با `Account ID + API Token` از صفحه‌ی «کلادفلر» اضافه کنید (پرووایدر نوع `cfapi`).
 - **ترکیب‌ها، توکن‌سِیور، سبک پاسخ، Hedge و رله** روی Node هم مثل Worker در دسترس‌اند (پنل → ترکیب‌ها / تنظیمات).
+- **سیستم و ایجنت‌ها** (تشخیص ایجنت‌های کدنویسی، اتصال یک‌کلیکی، مدل‌های رایگان opencode Zen و مدل‌های محلی) فقط در نسخه‌ی Node فعال است.
 - برای دسترسی از بیرون سرور، پورت را در فایروال باز کنید و ترجیحاً پشت Reverse Proxy با HTTPS (مثل Caddy یا Nginx) بگذارید — یا از تونل Cloudflare استفاده کنید.
 - `core.js` خروجی بیلد است؛ برای تغییر رفتار، سورس اصلی (`../src` و `../ui`) را ویرایش و `node ../build.js` را اجرا کنید.
-- تست‌ها: `node ../test/node_e2e.mjs` (۲۳ مورد) و `node ../test/v3_node.mjs` (۲۷ مورد).
+- تست‌ها: `node ../test/node_e2e.mjs` (۲۵ مورد)، `node ../test/v3_node.mjs` (۳۲ مورد)، `node ../test/update_tests.mjs` (۳۷ مورد) و `node ../test/agents_tests.mjs` (۴۶ مورد).

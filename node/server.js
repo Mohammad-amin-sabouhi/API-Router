@@ -47,7 +47,7 @@ function parseArgs(argv) {
 }
 const ARGS = parseArgs(process.argv.slice(2));
 if (ARGS.noUpdate) process.env.UPDATE_CHECK = '0';
-const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.1.0' }; } })();
+const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.2.0' }; } })();
 
 if (ARGS.help) {
   console.log(`
@@ -245,6 +245,12 @@ try {
   });
   ENV.__updater = updater;
 } catch (e) { console.warn('updater disabled:', e && e.message); }
+
+/* ---------- local agent apps & local model detection (Node only) ---------- */
+try {
+  const { createAgentScanner } = require('./agents.js');
+  ENV.__agents = createAgentScanner({ env: process.env, fetchImpl: proxyFetch || null });
+} catch (e) { console.warn('agents scanner disabled:', e && e.message); }
 
 /* waitUntil promises are collected and awaited on shutdown */
 const pending = new Set();

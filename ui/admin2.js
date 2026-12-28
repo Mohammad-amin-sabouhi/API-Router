@@ -794,6 +794,172 @@ function openComboModal(c, onDone) {
   };
 }
 
+/* ==================== SYSTEM & AGENTS (Node self-host) ==================== */
+async function renderAgents(main, refresh) {
+  main.innerHTML = `<div class="view">${viewHead('server', 'nav.agents', 'agents.sub')}<div class="panel"><div class="panel-body">${esc(t('common.loading'))}</div></div></div>`;
+  let data;
+  try { data = await api('/agents' + (refresh ? '?refresh=1' : '')); } catch { toastErr(); return; }
+  if (!data || !data.supported) {
+    main.innerHTML = `<div class="view">${viewHead('server', 'nav.agents', 'agents.sub')}
+      <div class="panel"><div class="panel-body"><div class="kr-note">${icon('info',12)} ${esc(t('agents.workerNote'))}</div></div></div></div>`;
+    return;
+  }
+  const agents = data.agents || [];
+  const local = data.local || { servers: [], diskModels: [] };
+  const installed = agents.filter(a => a.installed).length;
+  const running = (local.servers || []).filter(s => s.running);
+  const diskModels = local.diskModels || [];
+  const diskBySource = {};
+  for (const m of diskModels) { (diskBySource[m.source] = diskBySource[m.source] || []).push(m); }
+  const agentIcon = { claude: 'sparkle', codex: 'command', cline: 'layers', opencode: 'cube', dsh: 'deepseek', hermes: 'send', antigravity: 'globe' };
+  const agentDesc = { claude: 'agents.desc.claude', codex: 'agents.desc.codex', cline: 'agents.desc.cline', opencode: 'agents.desc.opencode', dsh: 'agents.desc.dsh', hermes: 'agents.desc.hermes', antigravity: 'agents.desc.antigravity' };
+  const planRows = (a) => {
+    const p = a.plan || {};
+    const rows = [];
+    if (p.email) rows.push([t('agents.plan.email'), p.email]);
+    if (p.model) rows.push([t('agents.plan.model'), p.model]);
+    if (p.provider) rows.push([t('agents.plan.provider'), p.provider]);
+    if (p.authMode) rows.push([t('agents.plan.authMode'), t('agents.auth.' + p.authMode) === 'agents.auth.' + p.authMode ? p.authMode : t('agents.auth.' + p.authMode)]);
+    if (p.lastUsedProvider) rows.push([t('agents.plan.lastUsed'), p.lastUsedProvider]);
+    if (p.keys && p.keys.length) rows.push([t('agents.plan.keys'), p.keys.join(', ')]);
+    if (p.auth && p.auth.length) rows.push([t('agents.plan.auth'), p.auth.map(x => x.id + (x.type === 'oauth' ? ' (OAuth)' : '')).join(', ')]);
+    if (p.customProviders && p.customProviders.length) rows.push([t('agents.plan.customProviders'), p.customProviders.join(', ')]);
+    if (p.envKeys && p.envKeys.length) rows.push([t('agents.plan.envKeys'), p.envKeys.join(', ')]);
+    if (p.freeModels) rows.push([t('agents.plan.freeModels'), String(p.freeModels)]);
+    if (p.extension) rows.push([t('agents.plan.extension'), t('common.enabled')]);
+    if (p.account) rows.push([t('agents.plan.account'), t('agents.plan.loggedIn')]);
+    if (p.expiresAt) rows.push([t('agents.plan.expires'), fmtDateTime(new Date(p.expiresAt).toISOString())]);
+    return rows;
+  };
+  const cardStyle = 'border:1px solid var(--border);background:var(--card);padding:12px 14px;margin-bottom:10px';
+  main.innerHTML = `
+  <div class="view">
+    ${viewHead('server', 'nav.agents', 'agents.sub', `
+      <div class="top-actions">
+        <button class="btn" id="agentsRefresh">${icon('refresh',14)} ${esc(t('agents.refresh'))}</button>
+      </div>`)}
+
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">${icon('server',16)} ${esc(t('agents.section.agents'))}
+        <span class="badge acc" style="margin-inline-start:8px">${installed} / ${agents.length}</span>
+      </div>
+      <div class="panel-body">
+        <div class="kr-note" style="margin-bottom:10px">${icon('info',12)} ${esc(t('agents.importedNote'))}</div>
+        ${agents.map(a => `
+          <div style="${cardStyle}">
+            <div class="set-row" style="padding:0;align-items:flex-start">
+              <div class="sr-info">
+                <div class="sr-title">${icon(agentIcon[a.id] || 'server', 14)} ${esc(a.name)}
+                  <span class="badge ${a.installed ? 'ok' : 'idle'}" style="margin-inline-start:6px">${a.installed ? esc(t('agents.installedBadge')) : esc(t('agents.notInstalled'))}</span>
+                  ${a.plan && a.plan.label ? `<span class="badge acc" style="margin-inline-start:4px">${esc(a.plan.label)}</span>` : ''}
+                </div>
+                <div class="sr-sub">${esc(t(agentDesc[a.id] || 'agents.sub'))}</div>
+              </div>
+              <div class="chipbar">
+                ${a.importable ? `<button class="btn sm primary" data-agent-import="${a.id}">${icon('download',13)} ${esc(t('agents.connect'))}</button>` : ''}
+                ${a.id === 'opencode' ? `<button class="btn sm" data-agent-import="opencode-free">${icon('zap',13)} ${esc(t('agents.opencodeFree'))}</button>` : ''}
+              </div>
+            </div>
+            ${!a.installed ? `<div class="kr-note" style="margin-top:8px">${icon('info',12)} ${esc(t('agents.notInstalledSub'))}</div>` : `
+              <div style="margin-top:8px">
+                ${a.binary && a.binary.path ? `<div class="kbd-row">${esc(t('agents.binary'))} <span class="mono" dir="ltr">${esc(a.binary.path)}</span></div>` : ''}
+                ${(a.configPaths || []).length ? `<div class="kbd-row">${esc(t('agents.config'))} <span class="mono" dir="ltr">${esc(a.configPaths.slice(0, 3).join(' · '))}</span></div>` : ''}
+                ${planRows(a).map(([k, v]) => `<div class="kbd-row">${esc(k)} <span class="mono" dir="ltr">${esc(v)}</span></div>`).join('')}
+                ${(a.providers || []).length ? `<div style="margin-top:8px">${a.providers.map(p => `
+                  <div class="set-row" style="padding:5px 0">
+                    <div class="sr-info">
+                      <div class="sr-title">${esc(p.name)}
+                        ${p.free ? `<span class="badge ok" style="margin-inline-start:4px">${esc(t('agents.free'))}</span>` : ''}
+                        ${p.hasKey ? `<span class="badge ok" style="margin-inline-start:4px">${esc(t('agents.keyOk'))}</span>` : `<span class="badge idle" style="margin-inline-start:4px">${esc(t('agents.noKey'))}</span>`}
+                      </div>
+                      <div class="sr-sub mono" dir="ltr">${esc(p.baseUrl)}${p.models && p.models.length ? ' · ' + esc(t('agents.models', { n: p.models.length })) : ''}</div>
+                    </div>
+                  </div>`).join('')}</div>` : `<div class="kr-note" style="margin-top:8px">${icon('info',12)} ${esc(t('agents.noProviders'))}</div>`}
+                ${(a.notes || []).includes('oauth_only') ? `<div class="kr-note" style="margin-top:8px">${icon('lock',12)} ${esc(t('agents.oauthOnly'))}</div>` : ''}
+                ${a.id === 'opencode' ? `<div class="kr-note" style="margin-top:8px">${icon('info',12)} ${esc(t('agents.freeNote'))}</div>` : ''}
+              </div>`}
+          </div>`).join('')}
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">${icon('cube',16)} ${esc(t('agents.section.local'))}
+        <span class="badge acc" style="margin-inline-start:8px">${running.length}</span>
+      </div>
+      <div class="panel-body">
+        <div class="kr-note" style="margin-bottom:10px">${icon('info',12)} ${esc(t('agents.local.hint'))}</div>
+        ${(local.servers || []).map(s => {
+          const disk = diskBySource[s.id] || [];
+          const canAdd = s.running || disk.length > 0;
+          return `<div style="${cardStyle}">
+            <div class="set-row" style="padding:0">
+              <div class="sr-info">
+                <div class="sr-title">${esc(s.name)}
+                  <span class="badge ${s.running ? 'ok' : 'idle'}" style="margin-inline-start:6px">${s.running ? esc(t('agents.local.running')) : esc(t('agents.local.offline'))}</span>
+                  ${s.running && s.models.length ? `<span class="pm-badge" style="margin-inline-start:6px">${icon('model',10)} ${esc(t('agents.models', { n: s.models.length }))}</span>` : ''}
+                </div>
+                <div class="sr-sub mono" dir="ltr">${esc(s.baseUrl)}</div>
+                ${s.running && s.models.length ? `<div class="sr-sub mono" dir="ltr" style="margin-top:4px">${esc(s.models.slice(0, 8).map(m => m.id).join(' · '))}${s.models.length > 8 ? ' …' : ''}</div>` : ''}
+              </div>
+              <div class="chipbar">
+                ${canAdd ? `<button class="btn sm ${s.running ? 'primary' : ''}" data-local-add="${s.id}">${icon('plus',13)} ${esc(s.running ? t('agents.local.add') : t('agents.local.addDisk'))}</button>` : ''}
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">${icon('model',16)} ${esc(t('agents.section.disk'))}
+        <span class="badge acc" style="margin-inline-start:8px">${diskModels.length}</span>
+      </div>
+      <div class="panel-body">
+        ${diskModels.length ? Object.entries(diskBySource).map(([src, list]) => `
+          <div style="margin-bottom:10px">
+            <div class="sr-title" style="margin-bottom:6px">${esc(t('agents.source.' + src))} <span class="pm-badge">${list.length}</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">${list.slice(0, 40).map(m => `<span class="badge idle mono" dir="ltr">${esc(m.name)}</span>`).join('')}${list.length > 40 ? `<span class="badge idle">+${list.length - 40}</span>` : ''}</div>
+          </div>`).join('') : `<div class="kr-note">${icon('info',12)} ${esc(t('agents.local.diskEmpty'))}</div>`}
+      </div>
+    </div>
+  </div>`;
+
+  main.querySelector('#agentsRefresh').onclick = () => renderAgents(main, true);
+  main.querySelectorAll('[data-agent-import]').forEach(btn => btn.onclick = async () => {
+    const id = btn.dataset.agentImport;
+    btn.disabled = true;
+    const old = btn.innerHTML;
+    btn.innerHTML = icon('refresh', 13) + ' ' + esc(t('agents.connecting'));
+    try {
+      const r = await api('/agents/import', 'POST', { agent: id });
+      const parts = [];
+      if (r.added && r.added.length) parts.push(t('agents.connected', { list: r.added.join('، ') }));
+      if (r.updated && r.updated.length) parts.push(t('agents.updated', { list: r.updated.join('، ') }));
+      if (parts.length) toastDone(parts.join(' · '));
+      else toast(t('agents.nothing', { reason: (r.skipped || []).join('، ') || '—' }), { type: 'info', icon: 'info' });
+      if (r.providers) STATE.providers = r.providers;
+      renderChrome();
+      await renderAgents(main);
+    } catch (e) {
+      toastErr(e && e.data && e.data.error ? e.data.error : undefined);
+      btn.disabled = false; btn.innerHTML = old;
+    }
+  });
+  main.querySelectorAll('[data-local-add]').forEach(btn => btn.onclick = async () => {
+    const id = btn.dataset.localAdd;
+    btn.disabled = true;
+    try {
+      const r = await api('/local/add', 'POST', { serverId: id });
+      if (r.added && r.added.length) toastDone(t('agents.connected', { list: r.added.join('، ') }));
+      else if (r.updated && r.updated.length) toastDone(t('agents.updated', { list: r.updated.join('، ') }));
+      else toast(t('agents.already'), { type: 'info', icon: 'info' });
+      if (r.providers) STATE.providers = r.providers;
+      renderChrome();
+      await renderAgents(main);
+    } catch { toastErr(); btn.disabled = false; }
+  });
+}
+
 /* ==================== LOGS ==================== */
 async function renderLogs(main) {
   const f = STATE.logsFilters;
@@ -1915,7 +2081,7 @@ function openPalette(prefill) {
   const drawList = () => {
     const q = qEl.value.trim().toLowerCase();
     const acts = paletteActions().map(a => ({ type: 'action', ...a }));
-    const views = VIEWS.map(v => ({ type: 'view', ic: { dashboard:'dashboard', providers:'layers', models:'model', combos:'exchange', keys:'keys', logs:'list', usage:'chart', docs:'book', workersai:'sparkle', settings:'settings' }[v] || 'chart', label: t('nav.' + v), view: v }));
+    const views = VIEWS.map(v => ({ type: 'view', ic: { dashboard:'dashboard', providers:'layers', models:'model', combos:'exchange', keys:'keys', logs:'list', usage:'chart', docs:'book', workersai:'sparkle', agents:'server', settings:'settings' }[v] || 'chart', label: t('nav.' + v), view: v }));
     const provs = STATE.providers.map(p => ({ type: 'prov', ic: 'layers', label: t('nav.providers') + ' › ' + p.name, view: 'providers', id: p.id }));
     const keys = STATE.keys.map(k => ({ type: 'key', ic: 'keys', label: t('nav.keys') + ' › ' + k.name, view: 'keys', id: k.id }));
     let items = [...acts, ...views, ...provs, ...keys];

@@ -6,7 +6,7 @@
 
 > 🇬🇧 English summary: API Router is a single-file LLM API gateway with a bilingual public site (docs, tools, live status board, model catalog with pricing) and a full Persian/English admin panel. Deploy it as a Cloudflare Worker (one paste in the dashboard, no terminal) or self-host it anywhere with `node server.js` — same engine, same features. v3 adds multi-account Cloudflare Workers AI (REST), model combos with fallback/round-robin/fastest strategies, Cloudflare Tunnel management for the Node edition, an egress relay (`/api/relay`) and HTTP/SOCKS5 upstream proxy support for restricted networks, RTK-style token saver, output styles, hedged requests, per-key RPM limits, Docker support and more.
 
-نسخه: **3.1.0** · لایسنس: MIT
+نسخه: **3.2.0** · لایسنس: MIT
 
 ---
 
@@ -26,6 +26,7 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 ## فهرست
 
 - [نصب سریع (یک دستور)](#نصب-سریع-یک-دستور)
+- [قابلیت‌های جدید نسخه ۳.۲ (سیستم و ایجنت‌ها)](#قابلیتهای-جدید-نسخه-۳۲-سیستم-و-ایجنتها)
 - [قابلیت‌های جدید نسخه ۳.۱ (نصب سریع و به‌روزرسانی خودکار)](#قابلیتهای-جدید-نسخه-۳۱-نصب-سریع-و-بهروزرسانی-خودکار)
 - [قابلیت‌های جدید نسخه ۳ (ابر، تونل، رله و ترکیب‌ها)](#قابلیتهای-جدید-نسخه-۳-ابر-تونل-رله-و-ترکیبها)
 - [قابلیت‌های جدید نسخه ۲.۲ (سایت دوزبانه)](#قابلیتهای-جدید-نسخه-۲۲-سایت-دوزبانه)
@@ -42,6 +43,22 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 - [پنل مدیریت](#پنل-مدیریت)
 - [سایت عمومی](#سایت-عمومی)
 - [رفع اشکال](#رفع-اشکال)
+
+---
+
+## قابلیت‌های جدید نسخه ۳.۲ (سیستم و ایجنت‌ها)
+
+این نسخه فقط در **نسخه‌ی Node (Self-host)** فعال است و ایجنت‌های کدنویسی نصب‌شده روی سیستم و مدل‌های محلی را تشخیص می‌دهد تا با یک کلیک به روتر وصل شوند (روی Cloudflare Worker این صفحه پیام «فقط نسخه‌ی Node» نشان می‌دهد):
+
+| قابلیت | توضیح |
+| --- | --- |
+| **تشخیص ایجنت‌های کدنویسی** | صفحه‌ی جدید «سیستم و ایجنت‌ها» در پنل، هفت ایجنت را بررسی می‌کند: **Claude Code**، **Codex**، **Cline**، **opencode**، **DeepSeek Harness**، **Hermes** و **Antigravity**. برای هر کدام نصب بودن، پلن/حساب (مثلاً Max 20x، Pro، Team)، ایمیل، مدل پیش‌فرض و پرووایدرهای پیکربندی‌شده نمایش داده می‌شود. |
+| **اتصال یک‌کلیکی** | کلیدهای API و پرووایدرهای پیدا‌شده در فایل‌های تنظیمات ایجنت‌ها (مثل `~/.claude/settings.json`، `~/.codex/auth.json` و `config.toml`، `~/.cline/data/settings/providers.json`، `~/.config/opencode/opencode.json`، `~/.dsh/.credentials.yaml`، `config.yaml` و `.env` هرمس) با دکمه‌ی «اتصال» به روتر اضافه می‌شوند. پرووایدر تکراری ساخته نمی‌شود؛ کلیدها و مدل‌های جدید به همان پرووایدر اضافه می‌شوند. |
+| **مدل‌های رایگان opencode Zen** | دکمه‌ی «افزودن مدل‌های رایگان» فهرست زنده‌ی مدل‌های رایگان opencode Zen را از `https://opencode.ai/zen/v1/models` می‌گیرد (مثل `big-pickle`، `deepseek-v4.1-flash-free`، `mimo-v2.6-flash-free`) و پرووایدر `opencode Zen (free)` را با کلید عمومی یا کلید ذخیره‌شده در `auth.json` می‌سازد. |
+| **سرورهای مدل محلی** | پورت‌های لوکال **Ollama** (`11434`)، **LM Studio** (`1234`)، **llama.cpp** (`8080`)، **vLLM** (`8000`)، **Jan** (`1337`)، **GPT4All** (`4891`)، **KoboldCpp** (`5001`) و **text-generation-webui** (`5000`) بررسی می‌شوند؛ سرورهای در حال اجرا با مدل‌هایشان نمایش داده می‌شوند و با یک کلیک به‌عنوان پرووایدر لوکال (بدون کلید) اضافه می‌شوند. `OLLAMA_HOST` هم پشتیبانی می‌شود. |
+| **مدل‌های روی دیسک** | مدل‌های دانلودشده‌ی **Ollama** (manifestها)، **LM Studio** (فایل‌های `.gguf`)، کش **HuggingFace** و **GPT4All** حتی وقتی سرورشان خاموش است فهرست می‌شوند. |
+| **امنیت** | پاسخ‌های اسکن هرگز کلید خام را برنمی‌گردانند (فقط «کلید دارد/ندارد» و نام متغیر). پلن‌های فقط-OAuth (Claude Code، Codex، Antigravity) تشخیص و نمایش داده می‌شوند ولی توکن OAuth آن‌ها به روتر منتقل نمی‌شود؛ برای اتصال، کلید API موجود در تنظیمات همان ایجنت یا متغیر محیطی استفاده می‌شود. |
+| **تست‌ها** | ۴۶ تست جدید در `test/agents_tests.mjs` (تشخیص هر هفت ایجنت با خانه‌ی ساختگی، سرورهای ماک Zen/Ollama، بررسی عدم افشای کلید، ایمپورت و API پنل) + ۳ تست Worker برای پاسخ «فقط Node». |
 
 ---
 
@@ -75,7 +92,7 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 | **۷ پرووایدر جدید** | GitHub Models، Nebius، Scaleway، Lambda Labs، Featherless، Kluster و Cloudflare REST — مجموعاً بیش از ۵۰ پرووایدر آماده. |
 | **پنل مدیریت کامل‌تر** | صفحه‌ی «ترکیب‌ها»، صفحه‌ی «کلادفلر» (بایندینگ + چند اکانت + تونل + مدل‌ها)، کارت‌های جدید تنظیمات (توکن‌سِیور، سبک پاسخ، Hedge، رله با دکمه‌ی تست)، نمایش مصرف هر کلید و ستون «توکن ذخیره‌شده» در لاگ‌ها و CSV. |
 | **اجرای سبک و چندسکویی** | نسخه‌ی Node بدون هیچ وابستگی npm (فقط `node server.js`) با آرگومان‌های خط فرمان (`--port`، `--host`، `--data`، `--tunnel`، `--tunnel-token`، `--open`، `--no-proxy`)، اسکریپت‌های ویندوز/مک/لینوکس، `Dockerfile` و `docker-compose.yml` (شامل سرویس اختیاری cloudflared) و نمونه‌ی `cloudflare/wrangler.toml.example` برای دیپلوی با Wrangler. |
-| **تست‌های نسخه ۳** | ۱۰۶ تست موتور (ترکیب‌ها، چند اکانت Cloudflare، رله، توکن‌سِیور، سبک پاسخ، Hedge، RPM کلید، تونل/سیستم) + ۲۷ تست Node (آرگومان‌ها، پروکسی، تونل، رله) در کنار تست‌های قبلی. |
+| **تست‌های نسخه ۳** | ۱۰۹ تست موتور (ترکیب‌ها، چند اکانت Cloudflare، رله، توکن‌سِیور، سبک پاسخ، Hedge، RPM کلید، تونل/سیستم/ایجنت‌ها) + ۳۲ تست Node (آرگومان‌ها، پروکسی، تونل، رله) در کنار تست‌های قبلی. |
 
 ---
 
@@ -140,10 +157,10 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 gateway/
 ├── src/          سورس موتور (Worker) — ۱۲ فایل شماره‌دار که به ترتیب باندل می‌شوند
 ├── ui/           سایت عمومی + پنل مدیریت (letterpress فارسی/انگلیسی)
-├── node/         نسخه Self-host: server.js + core.js + tunnel.js + proxy_fetch.js + updater.js
+├── node/         نسخه Self-host: server.js + core.js + agents.js + tunnel.js + proxy_fetch.js + updater.js
 │                 (core.js با build ساخته می‌شود؛ بقیه سورس مستقیم اجرا هستند)
 ├── cloudflare/   worker.js (خروجی آماده) + wrangler.toml.example
-├── test/         تست‌های یکپارچه: ۲۵۰ پایه + ۱۰۶ نسخه ۳ + ۲۳ e2e Node + ۳۲ نسخه ۳ Node + تست‌های به‌روزرسانی
+├── test/         تست‌های یکپارچه: ۲۵۰ پایه + ۱۰۹ نسخه ۳ + ۲۵ e2e Node + ۳۲ نسخه ۳ Node + ۳۷ به‌روزرسانی + ۴۶ ایجنت‌ها
 ├── install.sh / install.ps1 / install-windows.bat  نصب‌کننده‌ی سریع (استعلام از GitHub + دانلود)
 ├── INSTALL.md    راهنمای نصب سریع و به‌روزرسانی خودکار
 ├── build.js      بیلدر: dist/worker.js و cloudflare/worker.js + node/core.js
@@ -156,16 +173,18 @@ gateway/
 
 ```bash
 node build.js
-# خروجی: dist/worker.js و cloudflare/worker.js (~۸۴۰KB، فونت‌ها داخل خود فایل) + node/core.js
+# خروجی: dist/worker.js و cloudflare/worker.js (~۸۷۰KB، فونت‌ها داخل خود فایل) + node/core.js
 ```
 
 اجرای تست‌ها:
 
 ```bash
-node test/tests.mjs      # ۲۵۰ تست پایه
-node test/v3_tests.mjs   # ۱۰۶ تست نسخه ۳
-node test/node_e2e.mjs   # ۲۳ تست e2e نسخه Node
-node test/v3_node.mjs    # ۲۷ تست نسخه ۳ Node
+node test/tests.mjs         # ۲۵۰ تست پایه
+node test/v3_tests.mjs      # ۱۰۹ تست نسخه ۳
+node test/node_e2e.mjs      # ۲۵ تست e2e نسخه Node
+node test/v3_node.mjs       # ۳۲ تست نسخه ۳ Node
+node test/update_tests.mjs  # ۳۷ تست به‌روزرسانی خودکار
+node test/agents_tests.mjs  # ۴۶ تست سیستم و ایجنت‌ها
 ```
 
 ---
@@ -376,7 +395,8 @@ curl BASE_URL/v1/chat/completions \
 7. **مصرف** — گزارش بر اساس کلید/مدل/پرووایدر + مجموع توکن‌های ذخیره‌شده
 8. **راهنمای API** — نمونه‌کد با کلید خودتان
 9. **کلادفلر** — وضعیت بایندینگ `AI`، **چند اکانت REST** (افزودن/حذف/تست/دریافت مدل)، **مدیریت تونل Cloudflare** (شروع/توقف/دانلود cloudflared/آدرس عمومی)، فهرست مدل‌ها
-10. **تنظیمات** — ظاهر + دروازه + **مسیریابی و پایداری** (شامل Hedge) + **بهینه‌سازی توکن و سبک پاسخ** + **رله و پروکسی خروجی** + **سایت عمومی و چت رایگان** + امنیت + پشتیبان/بازیابی + **ورود از ApiPad** + اطلاعات سیستم
+10. **سیستم و ایجنت‌ها** (فقط Node) — تشخیص Claude Code، Codex، Cline، opencode، DeepSeek Harness، Hermes و Antigravity با پلن و پرووایدرها، اتصال یک‌کلیکی، مدل‌های رایگان opencode Zen، سرورهای مدل محلی و مدل‌های روی دیسک
+11. **تنظیمات** — ظاهر + دروازه + **مسیریابی و پایداری** (شامل Hedge) + **بهینه‌سازی توکن و سبک پاسخ** + **رله و پروکسی خروجی** + **سایت عمومی و چت رایگان** + امنیت + پشتیبان/بازیابی + **ورود از ApiPad** + اطلاعات سیستم
 
 ---
 

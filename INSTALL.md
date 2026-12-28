@@ -93,6 +93,8 @@ node server.js            # یا: ./start-macos-linux.sh  /  start-windows.bat
 - پنل مدیریت: `http://localhost:8787/admin` (آدرس `/` هم مستقیم به پنل هدایت می‌شود)
 - تونل Cloudflare: `node server.js --tunnel` (یا `start-windows-tunnel.bat`)
 
+> **سیستم و ایجنت‌ها (فقط نسخه‌ی Node):** بعد از ورود به پنل، صفحه‌ی «سیستم و ایجنت‌ها» ایجنت‌های کدنویسی نصب‌شده (Claude Code، Codex، Cline، opencode، DeepSeek Harness، Hermes، Antigravity) و مدل‌های محلی (Ollama، LM Studio و…) را تشخیص می‌دهد و امکان اتصال یک‌کلیکی آن‌ها به روتر را می‌دهد. جزئیات در [README](README.md#قابلیتهای-جدید-نسخه-۳۲-سیستم-و-ایجنتها).
+
 ---
 
 ## به‌روزرسانی خودکار

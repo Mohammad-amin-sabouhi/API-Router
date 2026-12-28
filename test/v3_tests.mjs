@@ -353,7 +353,13 @@ async function main() {
   r = await callJson('POST', '/api/admin/tunnel', { headers: H, body: { action: 'start' } });
   eq(r.res.status, 400, 'tunnel start unavailable on worker');
   r = await callJson('GET', '/api/admin/system', { headers: H });
-  ok(r.j.ok && r.j.runtime === 'worker' && r.j.version === '3.1.0', 'system endpoint reports runtime + version');
+  ok(r.j.ok && r.j.runtime === 'worker' && r.j.version === '3.2.0', 'system endpoint reports runtime + version');
+  r = await callJson('GET', '/api/admin/agents', { headers: H });
+  ok(r.j.ok && r.j.supported === false && r.j.runtime === 'worker', 'agents endpoint reports Node-only on Worker');
+  r = await callJson('POST', '/api/admin/agents/import', { headers: H, body: { agent: 'opencode' } });
+  eq(r.res.status, 400, 'agents import unavailable on Worker');
+  r = await callJson('POST', '/api/admin/local/add', { headers: H, body: { serverId: 'ollama' } });
+  eq(r.res.status, 400, 'local model add unavailable on Worker');
   r = await callJson('PUT', '/api/admin/settings', { headers: H, body: { tokenSaver: 'aggressive', outputStyle: 'lazy', hedgeMs: 120 } });
   ok(r.j.settings.tokenSaver === 'aggressive' && r.j.settings.outputStyle === 'lazy' && r.j.settings.hedgeMs === 120, 'new settings round-trip');
   await callJson('PUT', '/api/admin/settings', { headers: H, body: { tokenSaver: 'balanced', outputStyle: 'off', hedgeMs: 0 } });

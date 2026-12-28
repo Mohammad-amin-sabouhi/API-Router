@@ -16,6 +16,47 @@ async function readBodyJson(request) {
   } catch { return {}; }
 }
 
+/* Merge imported providers (from local agents / local model servers) into the DB:
+   match by normalized Base URL (or name), add missing keys and models. */
+async function applyImportedProviders(env, list) {
+  const providers = await listProviders(env);
+  const added = [], updated = [], skipped = [];
+  for (const p of list || []) {
+    if (!p || !p.baseUrl) { skipped.push((p && p.name) || 'invalid'); continue; }
+    const norm = normalizeBase(p.baseUrl);
+    let existing = providers.find(x => normalizeBase(x.baseUrl) === norm);
+    if (!existing) existing = providers.find(x => x.name === p.name);
+    if (existing) {
+      const keys = [...(existing.keys || [])];
+      let changed = false;
+      for (const k of p.keys || []) {
+        if (!k || !k.value) continue;
+        if (keys.some(x => x.value === k.value)) continue;
+        keys.push({ id: uid(), label: k.label || p.name || '', value: k.value, enabled: true, status: 'unknown' });
+        changed = true;
+      }
+      const models = [...new Set([...(existing.models || []), ...(p.models || [])])];
+      if (models.length !== (existing.models || []).length) changed = true;
+      if (changed) {
+        await upsertProvider(env, { ...existing, keys, models, updatedAt: nowISO() });
+        updated.push(existing.name);
+      } else skipped.push(existing.name + ' (already connected)');
+    } else {
+      const keys = (p.keys || []).filter(k => k && k.value).map(k => ({ id: uid(), label: k.label || '', value: k.value, enabled: true, status: 'unknown' }));
+      if (!keys.length && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(p.baseUrl)) { skipped.push((p.name || 'provider') + ' (no key)'); continue; }
+      const prov = {
+        id: uid(), name: String(p.name || 'Imported').slice(0, 60), preset: p.preset || 'custom', type: p.type || 'openai',
+        baseUrl: norm, models: [...new Set(p.models || [])].slice(0, 400), modelMapping: {},
+        keys, weight: 10, priority: 0, enabled: true, notes: String(p.notes || '').slice(0, 300),
+        status: 'unknown', latencyMs: null, testedAt: null, createdAt: nowISO(), updatedAt: nowISO(),
+      };
+      await upsertProvider(env, prov);
+      added.push(prov.name);
+    }
+  }
+  return { added, updated, skipped };
+}
+
 /* ---- provider payload validation ---- */
 function parseKeyInput(raw, type) {
   const lines = String(raw || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -805,6 +846,39 @@ async function handleAdminApi(request, env, ctx, path, url) {
     } catch (e) {
       return jsonResp(500, { ok: false, error: String((e && e.message) || e) });
     }
+  }
+
+  /* ---------- local agents & local models (Node self-host) ---------- */
+  if (path === '/api/admin/agents' && method === 'GET') {
+    if (!env.__agents) return jsonResp(200, { ok: true, supported: false, runtime: env.__runtime || 'worker', note: 'node_only' });
+    try {
+      const data = await env.__agents.scan({ refresh: url.searchParams.get('refresh') === '1' });
+      return jsonResp(200, { ok: true, ...data });
+    } catch (e) { return jsonResp(500, { ok: false, error: String((e && e.message) || e) }); }
+  }
+  if (path === '/api/admin/agents/import' && method === 'POST') {
+    if (!env.__agents) return jsonResp(400, { ok: false, error: 'agents_unavailable' });
+    const b = await readBodyJson(request);
+    const agentId = String(b.agent || '').toLowerCase();
+    try {
+      const plan = await env.__agents.importAgent(agentId);
+      const res = await applyImportedProviders(env, plan.providers || []);
+      return jsonResp(200, {
+        ok: true, agent: agentId, added: res.added, updated: res.updated,
+        skipped: [...(plan.skipped || []), ...res.skipped], notes: plan.notes || [],
+        providers: await listProviders(env),
+      });
+    } catch (e) { return jsonResp(500, { ok: false, error: String((e && e.message) || e) }); }
+  }
+  if (path === '/api/admin/local/add' && method === 'POST') {
+    if (!env.__agents) return jsonResp(400, { ok: false, error: 'agents_unavailable' });
+    const b = await readBodyJson(request);
+    try {
+      const plan = await env.__agents.localProvider(String(b.serverId || ''), { models: b.models });
+      if (!plan) return jsonResp(404, { ok: false, error: 'local_server_not_found' });
+      const res = await applyImportedProviders(env, [plan]);
+      return jsonResp(200, { ok: true, added: res.added, updated: res.updated, skipped: res.skipped, providers: await listProviders(env) });
+    } catch (e) { return jsonResp(500, { ok: false, error: String((e && e.message) || e) }); }
   }
 
   /* ---------- runtime / system info ---------- */

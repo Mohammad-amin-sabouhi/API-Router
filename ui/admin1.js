@@ -17,7 +17,7 @@ function jsonLS(k, v) { try { if (v === undefined) return JSON.parse(localStorag
 function savePrefs() { jsonLS(PREFS_KEY, UI_PREFS); }
 
 /* ---------- global state ---------- */
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 let STATE = {
   authed: false, needSetup: false, passMode: 'stored',
   site: { name: 'API Router', tagline: '' },
@@ -377,7 +377,7 @@ function toggleSidebar() {
 }
 
 /* ---------- views ---------- */
-const VIEWS = ['dashboard','providers','models','combos','keys','logs','usage','docs','workersai','settings'];
+const VIEWS = ['dashboard','providers','models','combos','keys','logs','usage','docs','workersai','agents','settings'];
 function setView(v) {
   if (!VIEWS.includes(v)) v = 'dashboard';
   RT.view = v;
@@ -387,7 +387,7 @@ function setView(v) {
   main.scrollTop = 0;
   const fn = {
     dashboard: renderDashboard, providers: renderProviders, models: renderModels, combos: renderCombos,
-    keys: renderKeys, logs: renderLogs, usage: renderUsage, docs: renderDocs, workersai: renderWorkersAI, settings: renderSettings,
+    keys: renderKeys, logs: renderLogs, usage: renderUsage, docs: renderDocs, workersai: renderWorkersAI, agents: renderAgents, settings: renderSettings,
   }[v];
   fn(main);
 }

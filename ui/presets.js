@@ -56,6 +56,8 @@ const PRESETS = {
   lambda:     { name: 'Lambda Labs',     baseUrl: 'https://api.lambdalabs.com/v1',                type: 'openai',    color: '#7c3aed', docs: 'lambdalabs.com' },
   featherless:{ name: 'Featherless AI',  baseUrl: 'https://api.featherless.ai/v1',                type: 'openai',    color: '#f97316', docs: 'featherless.ai' },
   kluster:    { name: 'Kluster AI',      baseUrl: 'https://api.kluster.ai/v1',                    type: 'openai',    color: '#0ea5e9', docs: 'kluster.ai' },
+  avalai:     { name: 'AvalAI',          baseUrl: 'https://api.avalai.ir/v1',                       type: 'openai',    color: '#0ea5e9', docs: 'avalai.ir' },
+  opencode:   { name: 'opencode Zen (رایگان)', baseUrl: 'https://opencode.ai/zen/v1',               type: 'openai',    color: '#f97316', docs: 'opencode.ai/docs/zen', free: true },
   llamaapi:    { name: 'Llama API',      baseUrl: 'https://api.llama-api.com/v1',                  type: 'openai',    color: '#0866ff', docs: 'llama-api.com' },
   recraft:     { name: 'Recraft (تصویر)', baseUrl: 'https://external.api.recraft.ai/v1',            type: 'openai',    color: '#e11d48', docs: 'recraft.ai' },
   ollama:     { name: 'Ollama (محلی)',   baseUrl: 'http://localhost:11434/v1',                      type: 'openai',    color: '#a3a3a3', docs: 'ollama.com' },
