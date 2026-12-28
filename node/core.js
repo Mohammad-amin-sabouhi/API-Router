@@ -5225,6 +5225,10 @@ async function handleFetch(request, env, ctx) {
 
     /* ---------- public site (hash-routed SPA: #/ #/leaderboard #/docs #/tools #/models) ---------- */
     if (path === '/' || path === '/index.html') {
+      /* Node self-host edition: no public landing page — go straight to the admin panel */
+      if (env.__runtime === 'node') {
+        return new Response(null, { status: 302, headers: { Location: '/admin', 'Cache-Control': 'no-store' } });
+      }
       return htmlResp(ASSETS.publicHtml);
     }
 

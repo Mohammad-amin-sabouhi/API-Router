@@ -90,8 +90,7 @@ cd api-router
 node server.js            # یا: ./start-macos-linux.sh  /  start-windows.bat
 ```
 
-- سایت عمومی: `http://localhost:8787/`
-- پنل مدیریت: `http://localhost:8787/#Admin`
+- پنل مدیریت: `http://localhost:8787/admin` (آدرس `/` هم مستقیم به پنل هدایت می‌شود)
 - تونل Cloudflare: `node server.js --tunnel` (یا `start-windows-tunnel.bat`)
 
 ---

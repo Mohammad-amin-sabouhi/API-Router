@@ -407,9 +407,8 @@ server.listen(PORT, HOST, async () => {
     '  ╚═╝  ╚═╝╚═╝     ╚═╝    ╚═╝  ╚═╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝╚═╝  ╚═╝',
     `   API Router v${PKG.version} — running (Node.js ${process.version}, ${process.platform}/${process.arch})`,
     '  ─────────────────────────────────────────────────────────────',
-    `  Local:    http://localhost:${PORT}/`,
-    ...lan.map(ip => `  Network:  http://${ip}:${PORT}/`),
-    `  Admin:    http://localhost:${PORT}/#Admin`,
+    `  Local:    http://localhost:${PORT}/admin`,
+    ...lan.map(ip => `  Network:  http://${ip}:${PORT}/admin`),
     `  API:      http://localhost:${PORT}/v1/chat/completions`,
     `  Data:     ${DB_FILE}`,
     `  Password: ${ENV.ADMIN_PASSWORD ? 'env ADMIN_PASSWORD' : 'set in the panel on first visit'}`,
@@ -421,7 +420,7 @@ server.listen(PORT, HOST, async () => {
     '',
   ].join('\n'));
 
-  if (ARGS.open) openBrowser(`http://localhost:${PORT}/#Admin`);
+  if (ARGS.open) openBrowser(`http://localhost:${PORT}/admin`);
 
   if (updater) {
     try { updater.autoStart(); } catch (e) { console.log('  Update:   check failed — ' + (e && e.message)); }

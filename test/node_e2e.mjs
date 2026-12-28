@@ -44,11 +44,12 @@ const upstream = http.createServer((req, res) => {
   });
 });
 
-const api = async (method, p, { body, headers, raw } = {}) => {
+const api = async (method, p, { body, headers, raw, redirect } = {}) => {
   const res = await fetch('http://127.0.0.1:' + PORT + p, {
     method,
     headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    redirect: redirect || 'follow',
   });
   const text = await res.text();
   let json = null;
@@ -84,8 +85,12 @@ try {
   console.log('== node e2e: health & pages ==');
   let r = await api('GET', '/healthz');
   ok(r.json && r.json.ok === true && r.json.app === 'API Router' && r.json.db === true, 'healthz ok (db file bound)');
+  r = await api('GET', '/', { redirect: 'manual' });
+  ok(r.res.status === 302 && r.res.headers.get('location') === '/admin', 'Node root redirects straight to the admin panel (no public landing page)');
+  r = await api('GET', '/index.html', { redirect: 'manual' });
+  ok(r.res.status === 302 && r.res.headers.get('location') === '/admin', 'Node /index.html also redirects to the admin panel');
   r = await api('GET', '/');
-  ok(r.res.status === 200 && r.text.includes('API Router') && r.text.includes('langBtn') && !r.text.includes('پارک بازی'), 'public homepage served (API Router + lang switch, playground UI removed)');
+  ok(r.res.status === 200 && r.text.includes('API ROUTER'), 'following / lands on the admin SPA');
   r = await api('GET', '/admin');
   ok(r.res.status === 200 && r.text.includes('API ROUTER'), 'admin SPA served');
 
@@ -133,8 +138,8 @@ try {
   ok(r.res.status === 200, 'vision request served through the node gateway');
   ok((r.res.headers.get('x-api-panel-swap') || '').includes('mock-vl-8b'), 'smart swap engaged the vision model: ' + (r.res.headers.get('x-api-panel-swap') || '(none)'));
   ok(r.json && r.json.choices && r.json.choices[0].message.content.startsWith('NODE-PONG:'), 'swapped model answered');
-  r = await api('GET', '/');
-  ok(r.text.includes('github.com/Mohammad-amin-sabouhi/API-Router'), 'public page links to the GitHub repo');
+  r = await api('GET', '/', { redirect: 'manual' });
+  ok(r.res.status === 302 && r.res.headers.get('location') === '/admin', 'Node root keeps redirecting to the admin panel after setup');
 
   console.log('== node e2e: stats & persistence ==');
   r = await api('GET', '/api/admin/stats?days=7', { headers: H });

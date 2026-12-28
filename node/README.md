@@ -27,8 +27,7 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 
 ## آدرس‌ها
 
-- سایت عمومی: `http://localhost:8787/`
-- پنل مدیریت: `http://localhost:8787/#Admin` (اولین بار رمز می‌سازد)
+- پنل مدیریت: `http://localhost:8787/admin` (اولین بار رمز می‌سازد) — آدرس `/` هم مستقیم به همین صفحه هدایت می‌شود (در نسخه‌ی Node صفحه‌ی عمومی سایت نمایش داده نمی‌شود؛ سایت عمومی مخصوص نسخه‌ی Cloudflare Worker است)
 - API: `http://localhost:8787/v1/chat/completions`
 - سلامت سرویس: `http://localhost:8787/healthz` (شامل وضعیت runtime، تونل و رله)
 
