@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index,follow">
+<meta name="description" content="API Router — دروازهٔ یکپارچهٔ API مدل‌های زبانی؛ یک آدرس پایه و یک کلید برای همهٔ مدل‌ها؛ سازگار با OpenAI، Anthropic و Gemini.">
+<title>API Router — دروازهٔ یکپارچهٔ API مدل‌های زبانی</title>
+<link rel="icon" href="/_a/favicon.svg">
+<link rel="preconnect" href="/">
+<style>
+@font-face{font-family:'Vazirmatn';src:url('/_a/vazirmatn.woff2') format('woff2-variations');font-weight:100 900;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('/_a/jetbrains.woff2') format('woff2-variations');font-weight:100 800;font-display:swap}
+</style>
+<link rel="stylesheet" href="/_a/public.css">
+</head>
+<body>
+<div class="noise" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="tb-inner">
+    <a class="brand" href="#/">
+      <span class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D4CFF"/><stop offset="1" stop-color="#22D3EE"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#lg)"/><path fill="#fff" fill-rule="evenodd" d="M23 21.6 32.2 26.9v10.6L23 42.8l-9.2-5.3V26.9L23 21.6Zm0 3.7a6.7 6.7 0 1 0 0 13.4 6.7 6.7 0 0 0 0-13.4Z"/><rect x="30" y="29.4" width="23" height="5.2" rx="2.6" fill="#fff"/><rect x="43.5" y="34.6" width="3.4" height="8.2" rx="1.7" fill="#fff"/><rect x="37.4" y="34.6" width="3.4" height="5.6" rx="1.7" fill="#fff"/><path fill="#fff" d="m46.5 9.5 1.5 3.9 3.9 1.5-3.9 1.5-1.5 3.9-1.5-3.9-3.9-1.5 3.9-1.5 1.5-3.9Z"/></svg>
+      </span>
+      <span class="brand-text">API Router</span>
+    </a>
+    <nav class="nav" id="nav">
+      <a href="#/" data-route="" data-i18n="nav.home">خانه</a>
+      <a href="#/models" data-route="models" data-i18n="nav.models">مدل‌ها</a>
+      <a href="#/docs" data-route="docs" data-i18n="nav.docs">مستندات</a>
+      <a href="#/tools" data-route="tools" data-i18n="nav.tools">ابزارها</a>
+      <a href="https://github.com/Mohammad-amin-sabouhi/API-Router" target="_blank" rel="noopener" style="color:var(--acc2)" data-i18n="nav.github">گیت‌هاب</a>
+    </nav>
+    <button class="lang-btn" id="langBtn" type="button" title="English / فارسی" aria-label="تغییر زبان / Switch language">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/></svg>
+      <span>EN</span>
+    </button>
+    <a class="btn primary small" href="#/docs" data-i18n="nav.start">شروع سریع</a>
+  </div>
+</header>
+
+<main id="app" class="app"></main>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <span class="mono">API Router</span>
+      <span data-i18n="foot.tagline">دروازهٔ یکپارچهٔ API مدل‌های زبانی — روی Cloudflare Workers یا سرور خودتان</span>
+    </div>
+    <nav class="foot-nav">
+      <a href="#/models" data-i18n="foot.models">مدل‌ها</a>
+      <a href="#/docs" data-i18n="foot.docs">مستندات</a>
+      <a href="#/tools" data-i18n="foot.tools">ابزارها</a>
+      <a href="https://github.com/Mohammad-amin-sabouhi/API-Router" target="_blank" rel="noopener" data-i18n="nav.github">گیت‌هاب</a>
+      <a href="/healthz" data-i18n="foot.status">وضعیت سرویس</a>
+    </nav>
+    <div class="foot-meta mono">open source · cloudflare workers · d1 · <span id="footVer"></span></div>
+  </div>
+</footer>
+
+<button id="topBtn" class="top-btn" type="button" aria-label="بازگشت به بالای صفحه">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>
+</button>
+
+<script src="/_a/public.js" defer></script>
+</body>
+</html>
