@@ -17,10 +17,35 @@ async function readBodyJson(request) {
 }
 
 /* ---- provider payload validation ---- */
+function parseKeyInput(raw, type) {
+  const lines = String(raw || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (const line of lines) {
+    if (type === 'cfapi') {
+      let accountId = '', value = '', label = '';
+      if (line.includes('|')) {
+        const parts = line.split('|').map(s => s.trim());
+        accountId = parts[0] || ''; value = parts[1] || ''; label = parts.slice(2).join('|') || '';
+      } else if (line.includes('=')) {
+        const i = line.indexOf('=');
+        accountId = line.slice(0, i).trim(); value = line.slice(i + 1).trim();
+      } else if (line.includes(':')) {
+        const i = line.indexOf(':');
+        accountId = line.slice(0, i).trim(); value = line.slice(i + 1).trim();
+      } else {
+        value = line;
+      }
+      if (value) out.push({ accountId, value, label });
+    } else {
+      out.push({ value: line });
+    }
+  }
+  return out;
+}
 function providerFromBody(b, existing) {
   const preset = String(b.preset || (existing && existing.preset) || 'custom');
   let type = String(b.type || (existing && existing.type) || 'openai');
-  if (!['openai', 'anthropic', 'gemini', 'workers'].includes(type)) type = 'openai';
+  if (!['openai', 'anthropic', 'gemini', 'workers', 'cfapi'].includes(type)) type = 'openai';
   /* Workers AI channels run inside the Worker through the AI binding —
      no real Base URL or key needed (a placeholder is kept for the UI) */
   if (type === 'workers') {
@@ -52,7 +77,8 @@ function providerFromBody(b, existing) {
       },
     };
   }
-  const baseUrl = normalizeBase(String(b.baseUrl || (existing && existing.baseUrl) || ''));
+  let baseUrl = normalizeBase(String(b.baseUrl || (existing && existing.baseUrl) || ''));
+  if (type === 'cfapi' && (!baseUrl || !/^https?:\/\//i.test(baseUrl))) baseUrl = 'https://api.cloudflare.com/client/v4';
   if (!/^https?:\/\//i.test(baseUrl)) return { err: 'base_url_invalid' };
   let models = b.models;
   if (typeof models === 'string') models = models.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
@@ -63,18 +89,18 @@ function providerFromBody(b, existing) {
   if (!modelMapping || typeof modelMapping !== 'object' || Array.isArray(modelMapping)) modelMapping = {};
   for (const [k, v] of Object.entries(modelMapping)) if (!v || typeof v !== 'string') delete modelMapping[k];
   let keys = b.keys;
-  if (typeof keys === 'string') keys = keys.split(/\n/).map(s => s.trim()).filter(Boolean);
+  if (typeof keys === 'string') keys = parseKeyInput(keys, type);
   if (keys && !Array.isArray(keys)) keys = [];
   let keyObjs;
   if (keys && keys.length && typeof keys[0] === 'string') {
-    keyObjs = keys.filter(Boolean).map(v => ({ id: uid(), label: '', value: String(v), enabled: true, status: 'unknown', failCount: 0, coolUntil: 0 }));
+    keyObjs = keys.filter(Boolean).map(v => normalizeProviderKey({ value: String(v), enabled: true }));
   } else {
-    keyObjs = (keys || (existing && existing.keys) || []).map(k => ({
-      id: k.id || uid(), label: k.label || '', value: String(k.value || '').trim(),
-      enabled: k.enabled !== false, status: k.status || 'unknown', failCount: k.failCount || 0, coolUntil: k.coolUntil || 0,
+    keyObjs = (keys || (existing && existing.keys) || []).map(k => normalizeProviderKey({
+      ...k, value: String(k.value || '').trim(),
     })).filter(k => k.value);
   }
   if (!keyObjs.length) return { err: 'no_keys' };
+  if (type === 'cfapi' && keyObjs.some(k => !k.accountId)) return { err: 'account_id_required' };
   return {
     provider: {
       id: existing ? existing.id : uid(),
@@ -112,7 +138,10 @@ async function testProviderChannel(env, p) {
     }
   }
   let url, headers;
-  if (p.type === 'gemini') {
+  if (p.type === 'cfapi') {
+    url = cfModelsUrl(p, key);
+    headers = { 'Authorization': 'Bearer ' + key.value };
+  } else if (p.type === 'gemini') {
     const b = normalizeBase(p.baseUrl);
     url = `${b}/v1beta/models`;
     headers = { 'x-goog-api-key': key.value };
@@ -129,7 +158,7 @@ async function testProviderChannel(env, p) {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
-    res = await fetch(url, { headers, signal: ctrl.signal });
+    res = await upFetch(url, { headers, signal: ctrl.signal });
     clearTimeout(timer);
   } catch (e) {
     return { status: 'error', error: String((e && e.message) || e), models: [], url };
@@ -140,12 +169,29 @@ async function testProviderChannel(env, p) {
   let models = [];
   try {
     const j = JSON.parse(bodyText);
-    let arr = null;
-    if (Array.isArray(j)) arr = j;
-    else if (j && Array.isArray(j.data)) arr = j.data;
-    else if (j && Array.isArray(j.models)) arr = j.models;
-    if (arr) models = arr.map(x => typeof x === 'string' ? x : (x.id || x.name || '')).filter(Boolean).map(s => String(s).replace(/^models\//, '')).slice(0, 500);
+    if (p.type === 'cfapi') {
+      models = cfModelsFromJson(j).slice(0, 500);
+    } else {
+      let arr = null;
+      if (Array.isArray(j)) arr = j;
+      else if (j && Array.isArray(j.data)) arr = j.data;
+      else if (j && Array.isArray(j.models)) arr = j.models;
+      else if (j && Array.isArray(j.result)) arr = j.result;
+      if (arr) models = arr.map(x => typeof x === 'string' ? x : (x.id || x.name || '')).filter(Boolean).map(s => String(s).replace(/^models\//, '')).slice(0, 500);
+    }
   } catch { }
+  if (p.type === 'cfapi' && res.ok && !models.length) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const r2 = await upFetch(cfApiBase(p, key) + '/models', { headers, signal: ctrl.signal });
+      clearTimeout(timer);
+      if (r2.ok) {
+        const j2 = await r2.json().catch(() => null);
+        models = cfModelsFromJson(j2).slice(0, 500);
+      }
+    } catch { /* keep empty */ }
+  }
   let status, error = '';
   if (res.status === 401 || res.status === 403) {
     status = 'invalid'; error = `HTTP ${res.status} — the upstream rejected the key`;
@@ -355,7 +401,7 @@ async function handleAdminApi(request, env, ctx, path, url) {
     const pass = String(b.password || '');
     if (pass.length < 8) return jsonResp(400, { ok: false, error: 'too_short', message: 'Password must be at least 8 characters.' });
     await setAdminPassword(env, pass);
-    const s = await issueSession(env);
+    const s = await issueSession(env, request);
     return jsonResp(200, { ok: true }, { 'Set-Cookie': s.cookie });
   }
 
@@ -366,7 +412,7 @@ async function handleAdminApi(request, env, ctx, path, url) {
     const okPass = await verifyAdminPassword(env, String(b.password || ''));
     if (!okPass) { recordLoginFail(ip); return jsonResp(401, { ok: false, error: 'wrong_password' }); }
     recordLoginOk(ip);
-    const s = await issueSession(env);
+    const s = await issueSession(env, request);
     return jsonResp(200, { ok: true }, { 'Set-Cookie': s.cookie });
   }
 
@@ -375,7 +421,7 @@ async function handleAdminApi(request, env, ctx, path, url) {
   if (!guard.ok) return guard.resp;
 
   if (path === '/api/admin/logout' && method === 'POST') {
-    return jsonResp(200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
+    return jsonResp(200, { ok: true }, { 'Set-Cookie': clearSessionCookie(request) });
   }
   if (path === '/api/admin/me' && method === 'GET') {
     const site = await getSiteSettings(env);
@@ -454,13 +500,16 @@ async function handleAdminApi(request, env, ctx, path, url) {
   if (path === '/api/admin/providers/fetch-models-preview' && method === 'POST') {
     /* test an ad-hoc (unsaved) provider config — used by the provider modal */
     const b = await readBodyJson(request);
-    const baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
-    if (!/^https?:\/\//i.test(baseUrl)) return jsonResp(400, { ok: false, error: 'base_url_invalid' });
     let type = String(b.type || 'openai');
-    if (!['openai', 'anthropic', 'gemini'].includes(type)) type = 'openai';
+    if (!['openai', 'anthropic', 'gemini', 'cfapi'].includes(type)) type = 'openai';
+    let baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+    if (type === 'cfapi' && !baseUrl) baseUrl = 'https://api.cloudflare.com/client/v4';
+    if (!/^https?:\/\//i.test(baseUrl)) return jsonResp(400, { ok: false, error: 'base_url_invalid' });
     const key = String(b.key || '').trim();
     if (!key) return jsonResp(400, { ok: false, error: 'no_keys' });
-    const fake = { type, baseUrl, keys: [{ id: 'tmp', value: key, enabled: true }] };
+    const accountId = String(b.accountId || '').trim();
+    if (type === 'cfapi' && !accountId) return jsonResp(400, { ok: false, error: 'account_id_required' });
+    const fake = { type, baseUrl, keys: [{ id: 'tmp', value: key, accountId, enabled: true }] };
     const r = await testProviderChannel(env, fake);
     return jsonResp(200, { ok: true, models: r.models || [], status: r.status, error: r.error, url: r.url, httpStatus: r.httpStatus });
   }
@@ -528,6 +577,217 @@ async function handleAdminApi(request, env, ctx, path, url) {
     invalidateProviders();
     const np = await getProvider(env, existing.id);
     return jsonResp(200, { ok: true, provider: np ? providerSanitized(np) : null, binding: !!env.AI, models: WORKERS_AI_MODELS });
+  }
+
+  /* ---------- combos (multi-model fallback chains) ---------- */
+  if (path === '/api/admin/combos' && method === 'GET') {
+    const combos = await listCombos(env);
+    return jsonResp(200, { ok: true, combos });
+  }
+  if (path === '/api/admin/combos' && method === 'POST') {
+    const b = await readBodyJson(request);
+    const name = String(b.name || '').trim();
+    if (!name) return jsonResp(400, { ok: false, error: 'name_required' });
+    let models = b.models;
+    if (typeof models === 'string') models = models.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+    if (!Array.isArray(models)) models = [];
+    models = [...new Set(models.map(m => String(m).trim()).filter(Boolean))].slice(0, 50);
+    if (!models.length) return jsonResp(400, { ok: false, error: 'models_required' });
+    const strategy = ['fallback', 'round-robin', 'fastest'].includes(b.strategy) ? b.strategy : 'fallback';
+    const c = { id: uid(), name: name.slice(0, 60), models, strategy, enabled: b.enabled !== undefined ? !!b.enabled : true, createdAt: nowISO(), updatedAt: nowISO() };
+    await upsertCombo(env, c);
+    return jsonResp(200, { ok: true, combo: c });
+  }
+  m = /^\/api\/admin\/combos\/([A-Za-z0-9_-]+)$/.exec(path);
+  if (m) {
+    const existing = await getCombo(env, m[1]);
+    if (!existing) return jsonResp(404, { ok: false, error: 'not_found' });
+    if (method === 'GET') return jsonResp(200, { ok: true, combo: existing });
+    if (method === 'PUT') {
+      const b = await readBodyJson(request);
+      let models = b.models !== undefined ? b.models : existing.models;
+      if (typeof models === 'string') models = models.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+      if (!Array.isArray(models)) models = existing.models;
+      models = [...new Set(models.map(m => String(m).trim()).filter(Boolean))].slice(0, 50);
+      if (!models.length) return jsonResp(400, { ok: false, error: 'models_required' });
+      const c = {
+        ...existing,
+        name: b.name !== undefined ? (String(b.name).trim().slice(0, 60) || existing.name) : existing.name,
+        models,
+        strategy: ['fallback', 'round-robin', 'fastest'].includes(b.strategy) ? b.strategy : existing.strategy,
+        enabled: b.enabled !== undefined ? !!b.enabled : existing.enabled,
+        updatedAt: nowISO(),
+      };
+      await upsertCombo(env, c);
+      return jsonResp(200, { ok: true, combo: c });
+    }
+    if (method === 'DELETE') { await deleteCombo(env, m[1]); return jsonResp(200, { ok: true }); }
+  }
+
+  /* ---------- Cloudflare multi-account (Workers AI REST API) ---------- */
+  if (path === '/api/admin/cf-accounts' && method === 'GET') {
+    const providers = await listProviders(env);
+    const cf = providers.filter(p => p.type === 'cfapi').map(p => ({
+      id: p.id, name: p.name, enabled: p.enabled, status: p.status, latencyMs: p.latencyMs,
+      models: p.models || [],
+      accounts: (p.keys || []).map(k => ({
+        providerId: p.id, providerName: p.name, keyId: k.id, label: k.label || '', accountId: k.accountId || '',
+        tokenMasked: k.value ? (k.value.slice(0, 4) + '••••' + k.value.slice(-4)) : '',
+        enabled: k.enabled !== false, status: k.status, lastLatency: k.lastLatency,
+        rpmLimit: k.rpmLimit || 0, usedRequests: k.usedRequests || 0, usedTokens: k.usedTokens || 0,
+        usedUsd: k.usedUsd || 0, lastUsedAt: k.lastUsedAt || null,
+      })),
+    }));
+    return jsonResp(200, { ok: true, binding: !!env.AI, providers: cf, models: WORKERS_AI_MODELS });
+  }
+  if (path === '/api/admin/cf-accounts' && method === 'POST') {
+    const b = await readBodyJson(request);
+    const action = String(b.action || '');
+    const providers = await listProviders(env);
+    if (action === 'add') {
+      let accountId = String(b.accountId || '').trim();
+      const token = String(b.token || '').trim();
+      if (!token) return jsonResp(400, { ok: false, error: 'token_required' });
+      if (!accountId) {
+        /* auto-discover the account id from the token */
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 15000);
+          const r = await upFetch('https://api.cloudflare.com/client/v4/accounts', { headers: { Authorization: 'Bearer ' + token }, signal: ctrl.signal });
+          clearTimeout(timer);
+          const j = await r.json().catch(() => null);
+          const first = j && Array.isArray(j.result) && j.result[0];
+          if (first && first.id) accountId = String(first.id);
+        } catch { /* handled below */ }
+      }
+      if (!accountId) return jsonResp(400, { ok: false, error: 'account_id_required' });
+      let target = providers.find(p => p.type === 'cfapi' && (b.providerId ? p.id === b.providerId : true));
+      if (!target) {
+        target = {
+          id: uid(), name: String(b.name || 'Cloudflare Workers AI (چند اکانت)').slice(0, 60), preset: 'cfapi', type: 'cfapi',
+          baseUrl: 'https://api.cloudflare.com/client/v4',
+          models: Array.isArray(b.models) && b.models.length ? b.models.map(String) : [...WORKERS_AI_MODELS],
+          modelMapping: {}, keys: [], weight: 10, priority: 0, enabled: true,
+          notes: 'چند اکانت Cloudflare Workers AI از طریق REST API — هر اکانت یک کلید با Account ID و API Token.',
+          status: 'unknown', latencyMs: null, testedAt: null, createdAt: nowISO(), updatedAt: nowISO(),
+        };
+      }
+      if ((target.keys || []).some(k => k.value === token)) return jsonResp(400, { ok: false, error: 'duplicate_account' });
+      target.keys = [...(target.keys || []), normalizeProviderKey({ label: String(b.label || '').slice(0, 40), value: token, accountId, enabled: true })];
+      if (Array.isArray(b.models) && b.models.length) target.models = [...new Set([...(target.models || []), ...b.models.map(String)])].slice(0, 400);
+      await upsertProvider(env, { ...target, updatedAt: nowISO() });
+      return jsonResp(200, { ok: true, provider: target });
+    }
+    if (action === 'remove') {
+      const p = providers.find(x => x.id === b.providerId && x.type === 'cfapi');
+      if (!p) return jsonResp(404, { ok: false, error: 'not_found' });
+      const keys = (p.keys || []).filter(k => k.id !== b.keyId);
+      if (!keys.length) { await deleteProvider(env, p.id); return jsonResp(200, { ok: true, deleted: true }); }
+      await upsertProvider(env, { ...p, keys, updatedAt: nowISO() });
+      return jsonResp(200, { ok: true });
+    }
+    if (action === 'toggle') {
+      const p = providers.find(x => x.id === b.providerId && x.type === 'cfapi');
+      if (!p) return jsonResp(404, { ok: false, error: 'not_found' });
+      const keys = (p.keys || []).map(k => k.id === b.keyId ? { ...k, enabled: b.enabled !== undefined ? !!b.enabled : !k.enabled } : k);
+      await upsertProvider(env, { ...p, keys, updatedAt: nowISO() });
+      return jsonResp(200, { ok: true });
+    }
+    if (action === 'test') {
+      const p = providers.find(x => x.id === b.providerId && x.type === 'cfapi');
+      if (!p) return jsonResp(404, { ok: false, error: 'not_found' });
+      const key = (p.keys || []).find(k => k.id === b.keyId);
+      if (!key) return jsonResp(404, { ok: false, error: 'key_not_found' });
+      const r = await testProviderChannel(env, { ...p, keys: [key] });
+      const keys = (p.keys || []).map(k => k.id === key.id ? {
+        ...k, status: r.status === 'valid' ? 'valid' : (r.status === 'warn' ? 'warn' : 'invalid'),
+        lastLatency: r.latency || k.lastLatency, failCount: r.status === 'valid' ? 0 : (k.failCount || 0),
+      } : k);
+      await upsertProvider(env, { ...p, keys, status: r.status, latencyMs: r.latency || p.latencyMs, testedAt: nowISO(), updatedAt: nowISO() });
+      return jsonResp(200, { ok: true, result: { status: r.status, latency: r.latency, error: r.error, url: r.url, httpStatus: r.httpStatus, modelCount: (r.models || []).length } });
+    }
+    if (action === 'fetch-models') {
+      const p = providers.find(x => x.id === b.providerId && x.type === 'cfapi');
+      if (!p) return jsonResp(404, { ok: false, error: 'not_found' });
+      let models = [];
+      for (const k of (p.keys || []).filter(x => x.enabled !== false && x.value)) {
+        const r = await testProviderChannel(env, { ...p, keys: [k] });
+        if (r.models && r.models.length) { models = r.models; break; }
+      }
+      if (!models.length) return jsonResp(400, { ok: false, error: 'no_models' });
+      await upsertProvider(env, { ...p, models: [...new Set(models)].slice(0, 400), updatedAt: nowISO() });
+      return jsonResp(200, { ok: true, models, count: models.length });
+    }
+    return jsonResp(400, { ok: false, error: 'bad_action' });
+  }
+
+  /* ---------- tunnel (Node self-host: cloudflared) ---------- */
+  if (path === '/api/admin/tunnel' && method === 'GET') {
+    if (env.__tunnel && typeof env.__tunnel.status === 'function') {
+      return jsonResp(200, { ok: true, available: true, ...(await env.__tunnel.status()) });
+    }
+    return jsonResp(200, { ok: true, available: false, runtime: 'worker', reason: 'Cloudflare Workers are already public; the tunnel runs in the Node self-host edition.' });
+  }
+  if (path === '/api/admin/tunnel' && method === 'POST') {
+    if (!env.__tunnel) return jsonResp(400, { ok: false, error: 'tunnel_unavailable' });
+    const b = await readBodyJson(request);
+    const action = String(b.action || '');
+    try {
+      if (action === 'start') return jsonResp(200, { ok: true, ...(await env.__tunnel.start(b.config || {})) });
+      if (action === 'stop') return jsonResp(200, { ok: true, ...(await env.__tunnel.stop()) });
+      if (action === 'restart') return jsonResp(200, { ok: true, ...(await env.__tunnel.restart(b.config || {})) });
+      if (action === 'config') return jsonResp(200, { ok: true, ...(await env.__tunnel.configure(b.config || {})) });
+      if (action === 'install') return jsonResp(200, { ok: true, ...(await env.__tunnel.install()) });
+      return jsonResp(400, { ok: false, error: 'bad_action' });
+    } catch (e) {
+      return jsonResp(500, { ok: false, error: String((e && e.message) || e) });
+    }
+  }
+
+  /* ---------- relay connectivity test ---------- */
+  if (path === '/api/admin/relay/test' && method === 'POST') {
+    const b = await readBodyJson(request);
+    const site = await getSiteSettings(env);
+    const url = String(b.url !== undefined ? b.url : site.relayUrl || '').trim().replace(/\/+$/, '');
+    const token = String(b.token !== undefined ? b.token : site.relayToken || '');
+    const target = String(b.target || 'https://api.cloudflare.com/client/v4');
+    if (!/^https?:\/\//i.test(url)) return jsonResp(400, { ok: false, error: 'relay_url_invalid' });
+    if (!/^https?:\/\//i.test(target)) return jsonResp(400, { ok: false, error: 'target_invalid' });
+    const t0 = nowMs();
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 20000);
+      const directFetch = MEM.upstreamFetch || fetch;
+      const res = await directFetch(url + '/api/relay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Relay-Token': token },
+        body: JSON.stringify({ url: target, method: 'GET', headers: {}, timeoutMs: 15000 }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      const text = await res.text().catch(() => '');
+      return jsonResp(200, { ok: res.status < 500, status: res.status, latency: nowMs() - t0, sample: text.slice(0, 200) });
+    } catch (e) {
+      return jsonResp(200, { ok: false, error: String((e && e.message) || e), latency: nowMs() - t0 });
+    }
+  }
+
+  /* ---------- runtime / system info ---------- */
+  if (path === '/api/admin/system' && method === 'GET') {
+    const site = await getSiteSettings(env);
+    let tunnel = null;
+    if (env.__tunnel && typeof env.__tunnel.status === 'function') { try { tunnel = await env.__tunnel.status(); } catch { } }
+    return jsonResp(200, {
+      ok: true, app: APP_NAME, version: APP_VERSION,
+      runtime: env.__runtime || 'worker',
+      node: env.__nodeVersion || null, platform: env.__platform || null, arch: env.__arch || null,
+      uptimeSec: env.__startedAt ? Math.round((nowMs() - env.__startedAt) / 1000) : null,
+      memoryMb: typeof env.__memoryMb === 'function' ? env.__memoryMb() : null,
+      proxy: env.__proxy || null,
+      relay: { enabled: !!site.relayEnabled, url: site.relayUrl || '' },
+      tunnel,
+      cloudflared: env.__tunnel && typeof env.__tunnel.binaryInfo === 'function' ? await env.__tunnel.binaryInfo() : null,
+    });
   }
 
   /* ---------- models catalog ---------- */
@@ -681,7 +941,7 @@ async function handleAdminApi(request, env, ctx, path, url) {
     const sinceDay = dayStr(new Date(nowMs() - (days - 1) * 86400000));
     const sinceTs = new Date(nowMs() - (days - 1) * 86400000).toISOString();
     const today = dayStr();
-    const totals = await env.DB.prepare(`SELECT COUNT(*) AS requests, COALESCE(SUM(input_tokens),0) AS tin, COALESCE(SUM(output_tokens),0) AS tout, COALESCE(SUM(cost),0) AS cost, COALESCE(AVG(latency_ms),0) AS avg_lat FROM logs WHERE ts >= ?`).bind(sinceTs).first();
+    const totals = await env.DB.prepare(`SELECT COUNT(*) AS requests, COALESCE(SUM(input_tokens),0) AS tin, COALESCE(SUM(output_tokens),0) AS tout, COALESCE(SUM(cost),0) AS cost, COALESCE(AVG(latency_ms),0) AS avg_lat, COALESCE(SUM(saved_tokens),0) AS saved FROM logs WHERE ts >= ?`).bind(sinceTs).first();
     const todayRow = await env.DB.prepare(`SELECT COUNT(*) AS requests, COALESCE(SUM(input_tokens),0) AS tin, COALESCE(SUM(output_tokens),0) AS tout, COALESCE(SUM(cost),0) AS cost FROM logs WHERE ts >= ?`).bind(today + 'T00:00:00').first();
     const errRow = await env.DB.prepare(`SELECT COUNT(*) AS n FROM logs WHERE ts >= ? AND ok = 0`).bind(sinceTs).first();
     const byDay = await env.DB.prepare(`SELECT day, SUM(requests) AS requests, SUM(errors) AS errors, SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cost) AS cost FROM usage_daily WHERE day >= ? GROUP BY day ORDER BY day ASC`).bind(sinceDay).all();
@@ -706,9 +966,24 @@ async function handleAdminApi(request, env, ctx, path, url) {
       const a = keyAggMap.get(kid);
       a.requests += row.requests; a.tokens += row.tin + row.tout; a.cost += row.cost;
     }
-    const recent = await env.DB.prepare('SELECT id, ts, key_name, provider_name, model, input_tokens, output_tokens, cost, latency_ms, status_code, ok, stream, error, smart_route FROM logs ORDER BY id DESC LIMIT 12').all();
+    const recent = await env.DB.prepare('SELECT id, ts, key_name, provider_name, model, input_tokens, output_tokens, cost, latency_ms, status_code, ok, stream, error, smart_route, saved_tokens, upstream_key FROM logs ORDER BY id DESC LIMIT 12').all();
     const activeKeys = keys.filter(k => k.enabled).length;
     const healthyChannels = providers.filter(p => p.enabled && p.status !== 'invalid').length;
+    /* per upstream account usage (multi-account balancing) */
+    let keyUsage = [];
+    try {
+      const ku = await env.DB.prepare('SELECT provider_id, key_id, requests, tokens, cost, last_used_at FROM key_usage ORDER BY requests DESC LIMIT 100').all();
+      const provMap2 = new Map(providers.map(p => [p.id, p]));
+      keyUsage = (ku.results || []).map(r => {
+        const p = provMap2.get(r.provider_id);
+        const k = p && (p.keys || []).find(x => x.id === r.key_id);
+        return {
+          providerId: r.provider_id, providerName: p ? p.name : '—',
+          keyId: r.key_id, label: k ? (k.label || k.accountId || k.id) : r.key_id,
+          requests: r.requests || 0, tokens: r.tokens || 0, cost: r.cost || 0, lastUsedAt: r.last_used_at || null,
+        };
+      });
+    } catch { /* optional */ }
     return jsonResp(200, {
       ok: true,
       totals: {
@@ -717,7 +992,9 @@ async function handleAdminApi(request, env, ctx, path, url) {
         cost: totals ? totals.cost : 0,
         avgLatency: totals ? Math.round(totals.avg_lat) : 0,
         errors: errRow ? errRow.n : 0,
+        tokensSaved: totals ? (totals.saved || 0) : 0,
       },
+      keyUsage,
       today: {
         requests: todayRow ? todayRow.requests : 0,
         tokens: todayRow ? (todayRow.tin + todayRow.tout) : 0,
@@ -756,9 +1033,10 @@ async function handleAdminApi(request, env, ctx, path, url) {
     const keys = await listApiKeys(env);
     const site = await getSiteSettings(env);
     const overrides = await getPricingOverrides(env);
+    const combos = await listCombos(env);
     return jsonResp(200, {
       ok: true, app: APP_NAME, version: APP_VERSION, exportedAt: nowISO(),
-      settings: site, pricingOverrides: overrides, providers, keys,
+      settings: site, pricingOverrides: overrides, providers, keys, combos,
     });
   }
   if (path === '/api/admin/import' && method === 'POST') {
@@ -786,8 +1064,18 @@ async function handleAdminApi(request, env, ctx, path, url) {
     }
     if (b.settings) await saveSiteSettings(env, b.settings);
     if (b.pricingOverrides && typeof b.pricingOverrides === 'object') await savePricingOverrides(env, b.pricingOverrides);
+    let nCombos = 0;
+    for (const c of b.combos || []) {
+      if (!c || !c.name || !Array.isArray(c.models) || !c.models.length) continue;
+      await upsertCombo(env, {
+        id: c.id || uid(), name: String(c.name).slice(0, 60), models: c.models.map(String).slice(0, 50),
+        strategy: ['fallback', 'round-robin', 'fastest'].includes(c.strategy) ? c.strategy : 'fallback',
+        enabled: c.enabled !== false, createdAt: c.createdAt || nowISO(), updatedAt: nowISO(),
+      });
+      nCombos++;
+    }
     invalidateProviders();
-    return jsonResp(200, { ok: true, providers: nProv, keys: nKeys });
+    return jsonResp(200, { ok: true, providers: nProv, keys: nKeys, combos: nCombos });
   }
   if (path === '/api/admin/cleanup' && method === 'POST') {
     await purgeOldLogs(env);
@@ -827,7 +1115,9 @@ async function handleAdminApi(request, env, ctx, path, url) {
     }
     if (b.scope === 'usage-only') {
       await env.DB.prepare('UPDATE apikeys SET used_usd = 0, used_tokens = 0, used_requests = 0').run();
+      try { await env.DB.prepare('DELETE FROM key_usage').run(); } catch { /* optional */ }
       invalidateKeys();
+      invalidateProviders();
       invalidatePublicStats();
       return jsonResp(200, { ok: true });
     }
@@ -836,9 +1126,12 @@ async function handleAdminApi(request, env, ctx, path, url) {
       await env.DB.prepare('DELETE FROM usage_daily').run();
       await env.DB.prepare('DELETE FROM apikeys').run();
       await env.DB.prepare('DELETE FROM providers').run();
+      try { await env.DB.prepare('DELETE FROM combos').run(); } catch { /* optional */ }
+      try { await env.DB.prepare('DELETE FROM key_usage').run(); } catch { /* optional */ }
       await env.DB.prepare("DELETE FROM settings WHERE k != 'schema_version'").run();
       invalidateProviders();
       invalidateKeys();
+      invalidateCombos();
       invalidatePublicStats();
       invalidateSettings();
       return jsonResp(200, { ok: true });

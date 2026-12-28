@@ -1,27 +1,88 @@
 #!/usr/bin/env node
 /* =====================================================================
-   API Router v2 — Node.js server (self-host: your server or your PC)
+   API Router v3 — Node.js server (self-host: your server or your PC)
    ---------------------------------------------------------------------
    Runs the exact same engine as the Cloudflare Worker build — the same
    public site, admin panel, smart routing, playground and API.
 
-   Run:    node server.js
+   Run:    node server.js [--port 8787] [--host 0.0.0.0] [--data ./data]
+                          [--tunnel] [--open] [--no-proxy]
    Env:    PORT=8787  HOST=0.0.0.0  DATA_DIR=./data  ADMIN_PASSWORD=…
-   Needs:  Node.js >= 18  (zero npm dependencies)
+           HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY  (upstream proxy)
+           TUNNEL=1  TUNNEL_TOKEN=…  CLOUDFLARED_BIN=…      (Cloudflare Tunnel)
+           RELAY_TOKEN=…                                    (this node as relay)
+   Needs:  Node.js >= 22.5  (zero npm dependencies)
    ===================================================================== */
 'use strict';
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 
-const worker = require('./core.js');
+/* ---------- CLI arguments ---------- */
+function parseArgs(argv) {
+  const out = { port: null, host: null, data: null, tunnel: false, open: false, noProxy: false, help: false, version: false, tunnelToken: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--port' || a === '-p') out.port = argv[++i];
+    else if (a.startsWith('--port=')) out.port = a.slice(7);
+    else if (a === '--host' || a === '-H') out.host = argv[++i];
+    else if (a.startsWith('--host=')) out.host = a.slice(7);
+    else if (a === '--data' || a === '-d') out.data = argv[++i];
+    else if (a.startsWith('--data=')) out.data = a.slice(7);
+    else if (a === '--tunnel') out.tunnel = true;
+    else if (a === '--tunnel-token') out.tunnelToken = argv[++i];
+    else if (a.startsWith('--tunnel-token=')) out.tunnelToken = a.slice(15);
+    else if (a === '--open') out.open = true;
+    else if (a === '--no-proxy') out.noProxy = true;
+    else if (a === '--help' || a === '-h') out.help = true;
+    else if (a === '--version' || a === '-v') out.version = true;
+  }
+  return out;
+}
+const ARGS = parseArgs(process.argv.slice(2));
+const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.0.0' }; } })();
 
-const PORT = parseInt(process.env.PORT || '8787', 10) || 8787;
-const HOST = process.env.HOST || '0.0.0.0';
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+if (ARGS.help) {
+  console.log(`
+API Router v${PKG.version} — self-hosted LLM gateway (zero dependencies)
+
+Usage: node server.js [options]
+
+Options:
+  -p, --port <n>          HTTP port (default 8787, env PORT)
+  -H, --host <addr>       Bind address (default 0.0.0.0, env HOST)
+  -d, --data <dir>        Data directory for SQLite + tunnel config (default ./data)
+      --tunnel            Start a Cloudflare Tunnel on boot (quick tunnel by default)
+      --tunnel-token <t>  Named Cloudflare Tunnel token (stable custom hostname)
+      --open              Open the admin panel in the default browser
+      --no-proxy          Ignore HTTPS_PROXY/HTTP_PROXY/ALL_PROXY env vars
+  -v, --version           Print version
+  -h, --help              Show this help
+
+Environment:
+  ADMIN_PASSWORD          Admin panel password (otherwise set on first visit)
+  HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY
+                          Route upstream provider calls through an HTTP or SOCKS5 proxy
+  TUNNEL=1                Same as --tunnel
+  TUNNEL_TOKEN            Named Cloudflare Tunnel token
+  CLOUDFLARED_BIN         Path to an existing cloudflared binary
+  RELAY_TOKEN             Enable /api/relay on this node (shared secret)
+`);
+  process.exit(0);
+}
+if (ARGS.version) { console.log(PKG.version); process.exit(0); }
+
+const PORT = parseInt(ARGS.port || process.env.PORT || '8787', 10) || 8787;
+const HOST = ARGS.host || process.env.HOST || '0.0.0.0';
+const DATA_DIR = ARGS.data ? path.resolve(ARGS.data) : (process.env.DATA_DIR || path.join(__dirname, 'data'));
 const DB_FILE = path.join(DATA_DIR, 'router.db');
 const MAX_BODY = 100 * 1024 * 1024; /* 100MB cap (audio/images uploads) */
+if (ARGS.tunnel) process.env.TUNNEL = '1';
+if (ARGS.tunnelToken) process.env.TUNNEL_TOKEN = ARGS.tunnelToken;
+
+const worker = require('./core.js');
 
 /* =====================================================================
    D1-compatible database over node:sqlite (persistent file).
@@ -75,12 +136,42 @@ class FileStmt {
 }
 
 /* =====================================================================
-   env for the worker: DB binding + optional ADMIN_PASSWORD
-   (no Cloudflare AI binding locally — Workers AI is a Cloudflare feature)
+   env for the worker: DB binding + runtime hooks
    ===================================================================== */
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const ENV = { DB: new FileD1(DB_FILE) };
 if (process.env.ADMIN_PASSWORD) ENV.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+if (process.env.RELAY_TOKEN) ENV.RELAY_TOKEN = process.env.RELAY_TOKEN;
+if (process.env.RELAY_ALLOW_PRIVATE) ENV.RELAY_ALLOW_PRIVATE = process.env.RELAY_ALLOW_PRIVATE;
+
+/* ---------- upstream proxy (HTTP/HTTPS CONNECT + SOCKS5) ---------- */
+let proxyFetch = null;
+if (!ARGS.noProxy) {
+  try {
+    const { createProxyFetch } = require('./proxy_fetch.js');
+    proxyFetch = createProxyFetch(process.env);
+    if (proxyFetch && typeof worker.setUpstreamFetch === 'function') worker.setUpstreamFetch(proxyFetch);
+  } catch (e) { console.warn('proxy fetch disabled:', e.message); }
+}
+
+/* ---------- Cloudflare Tunnel manager ---------- */
+let tunnel = null;
+try {
+  const { createTunnelManager } = require('./tunnel.js');
+  tunnel = createTunnelManager({
+    port: PORT, host: HOST, dataDir: DATA_DIR, env: process.env,
+    log: (msg) => console.log('  ' + msg),
+  });
+  ENV.__tunnel = tunnel;
+} catch (e) { console.warn('tunnel manager disabled:', e.message); }
+
+ENV.__runtime = 'node';
+ENV.__nodeVersion = process.version;
+ENV.__platform = process.platform;
+ENV.__arch = process.arch;
+ENV.__startedAt = Date.now();
+ENV.__memoryMb = () => Math.round(process.memoryUsage().rss / 1048576);
+ENV.__proxy = proxyFetch ? proxyFetch.proxyInfo : null;
 
 /* waitUntil promises are collected and awaited on shutdown */
 const pending = new Set();
@@ -146,7 +237,7 @@ async function webResponseToNode(res, out) {
   const nodeStream = Readable.fromWeb(res.body);
   nodeStream.pipe(out);
   await new Promise(resolve => {
-    out.on('close', resolve);
+    out.on('close', () => { try { nodeStream.destroy(); } catch { } resolve(); });
     nodeStream.on('error', () => { try { out.end(); } catch { } resolve(); });
   });
 }
@@ -180,6 +271,7 @@ setTimeout(() => { worker.scheduled({}, ENV, ctx()).catch(() => { }); }, 20 * 10
 
 /* ---------- graceful shutdown ---------- */
 async function shutdown() {
+  try { if (tunnel) tunnel.shutdown(); } catch { }
   try { await Promise.allSettled([...pending]); } catch { }
   try { ENV.DB.db.close(); } catch { }
   process.exit(0);
@@ -187,24 +279,72 @@ async function shutdown() {
 process.on('SIGINT', () => { console.log('\nshutting down…'); shutdown(); });
 process.on('SIGTERM', () => shutdown());
 
-server.listen(PORT, HOST, () => {
+function lanAddresses() {
+  const out = [];
+  try {
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const ni of list || []) {
+        if (ni && ni.family === 'IPv4' && !ni.internal) out.push(ni.address);
+      }
+    }
+  } catch { }
+  return out;
+}
+
+function openBrowser(url) {
+  try {
+    const { spawn } = require('child_process');
+    const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+    spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref();
+  } catch { /* best effort */ }
+}
+
+server.on('error', (e) => {
+  if (e && e.code === 'EADDRINUSE') {
+    console.error(`\n  Port ${PORT} is already in use. Try: node server.js --port ${PORT + 1}\n`);
+    process.exit(1);
+  }
+  console.error('server error:', e && e.message);
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, async () => {
+  const lan = HOST === '0.0.0.0' || HOST === '::' ? lanAddresses() : [];
   console.log([
     '',
-    '  ██╗  ██╗ █████╗ ██████╗ ██╗     ███████╗██████╗  ██████╗',
-    '  ██║  ██║██╔══██╗██╔══██╗██║     ██╔════╝╚════██╗██╔════╝',
-    '  ███████║███████║██████╔╝██║     █████╗   █████╔╝╚█████╗ ',
-    '  ██╔══██║██╔══██║██╔══██╗██║     ██╔══╝   ██╔══╝  ╚═══██╗',
-    '  ██║  ██║██║  ██║██████╔╝███████╗███████╗███████╗██████╔╝',
-    '  ╚═╝  ╚═╝╚═╝  ╚═╝╚═════╝ ╚══════╝╚══════╝╚══════╝╚═════╝ ',
-    `   API Router v${worker.fetch ? '2.0.0' : '2'} — running (Node.js ${process.version})`,
-    '  ─────────────────────────────────────────────────',
+    '  █████╗ ██████╗ ██╗    ██████╗  ██████╗ ██╗   ██╗████████╗███████╗██████╗ ',
+    '  ██╔══██╗██╔══██╗██║    ██╔══██╗██╔═══██╗██║   ██║╚══██╔══╝██╔════╝██╔══██╗',
+    '  ███████║██████╔╝██║    ██████╔╝██║   ██║██║   ██║   ██║   █████╗  ██████╔╝',
+    '  ██╔══██║██╔═══╝ ██║    ██╔══██╗██║   ██║██║   ██║   ██║   ██╔══╝  ██╔══██╗',
+    '  ██║  ██║██║     ██║    ██║  ██║╚██████╔╝╚██████╔╝   ██║   ███████╗██║  ██║',
+    '  ╚═╝  ╚═╝╚═╝     ╚═╝    ╚═╝  ╚═╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝╚═╝  ╚═╝',
+    `   API Router v${PKG.version} — running (Node.js ${process.version}, ${process.platform}/${process.arch})`,
+    '  ─────────────────────────────────────────────────────────────',
     `  Local:    http://localhost:${PORT}/`,
+    ...lan.map(ip => `  Network:  http://${ip}:${PORT}/`),
     `  Admin:    http://localhost:${PORT}/#Admin`,
     `  API:      http://localhost:${PORT}/v1/chat/completions`,
     `  Data:     ${DB_FILE}`,
     `  Password: ${ENV.ADMIN_PASSWORD ? 'env ADMIN_PASSWORD' : 'set in the panel on first visit'}`,
-    '  ─────────────────────────────────────────────────',
+    `  Proxy:    ${proxyFetch ? proxyFetch.proxyInfo.url + ' (upstream calls)' : 'direct (no HTTPS_PROXY set)'}`,
+    `  Relay:    ${ENV.RELAY_TOKEN ? 'enabled on this node (/api/relay)' : 'client mode (configure in panel → Settings)'}`,
+    '  ─────────────────────────────────────────────────────────────',
     '  Press Ctrl+C to stop',
     '',
   ].join('\n'));
+
+  if (ARGS.open) openBrowser(`http://localhost:${PORT}/#Admin`);
+
+  if (tunnel) {
+    try {
+      await tunnel.autoStart();
+      const st = tunnel.status();
+      if (st.running) {
+        console.log(`  Tunnel:   ${st.mode} mode — ${st.url || 'starting… (see panel → Settings → Tunnel)'}`);
+      } else if (st.lastError) {
+        console.log(`  Tunnel:   not started — ${st.lastError}`);
+      }
+    } catch (e) { console.log('  Tunnel:   failed — ' + (e && e.message)); }
+  }
 });

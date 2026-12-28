@@ -1,5 +1,6 @@
 /* FreeAPIkey integration tests — runs the worker against mock D1 + mock upstreams */
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { MockD1 } from './mock_d1.mjs';
 import { installMockUpstream, CAPTURED } from './mock_upstream.mjs';
 
@@ -13,7 +14,7 @@ function ok(cond, name) {
 function eq(a, b, name) { ok(JSON.stringify(a) === JSON.stringify(b), `${name} — got: ${JSON.stringify(a)} want: ${JSON.stringify(b)}`); }
 
 /* resolve the built worker whether it lives in dist/ (dev tree) or cloudflare/ (repo/zip) */
-const here = new URL('.', import.meta.url).pathname;
+const here = fileURLToPath(new URL('.', import.meta.url));
 const workerPath = fs.existsSync(here + '../dist/worker.js')
   ? '../dist/worker.js'
   : '../cloudflare/worker.js';

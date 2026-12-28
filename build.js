@@ -13,7 +13,7 @@ function read(p) { return fs.readFileSync(p, 'utf8'); }
 /* ---------- worker source parts ---------- */
 const parts = [
   '00_head.js', '01_util.js', '02_db.js', '03_auth.js', '04_pricing.js',
-  '04b_model_intel.js', '05_convert.js', '06_proxy.js', '07_admin_api.js',
+  '04b_model_intel.js', '04c_features.js', '05_convert.js', '06_proxy.js', '07_admin_api.js',
   '08_public_api.js', '10_public_site.js',
 ];
 let workerSrc = '';
@@ -72,6 +72,11 @@ const outDir = path.join(ROOT, 'dist');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'worker.js'), workerSrc);
 fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2));
+/* keep the repo's cloudflare/ copy in sync (single-file deploy artifact) */
+const cfDir = path.join(ROOT, 'cloudflare');
+fs.mkdirSync(cfDir, { recursive: true });
+fs.writeFileSync(path.join(cfDir, 'worker.js'), workerSrc);
+fs.writeFileSync(path.join(cfDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2));
 
 /* ---------- Node.js self-host build (server / own PC) ----------
    Same engine, wrapped as CommonJS: `module.exports = { fetch, scheduled }`. */
@@ -81,11 +86,11 @@ fs.mkdirSync(nodeOutDir, { recursive: true });
 fs.writeFileSync(path.join(nodeOutDir, 'core.js'), nodeCore);
 fs.writeFileSync(path.join(nodeOutDir, 'package.json'), JSON.stringify({
   name: 'api-router',
-  version: '2.1.0',
+  version: '3.0.0',
   description: 'API Router — self-hosted LLM gateway (same engine as the Cloudflare Worker)',
   main: 'server.js',
-  scripts: { start: 'node server.js' },
-  engines: { node: '>=18' },
+  scripts: { start: 'node server.js', tunnel: 'node server.js --tunnel', test: 'node ../test/node_e2e.mjs' },
+  engines: { node: '>=22.5' },
   license: 'MIT',
   private: true,
 }, null, 2));

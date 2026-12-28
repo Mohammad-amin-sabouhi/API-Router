@@ -1,6 +1,6 @@
 /* ============ data layer (Cloudflare D1) ============ */
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
@@ -61,6 +61,8 @@ const SCHEMA_STATEMENTS = [
     stream INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
     smart_route TEXT NOT NULL DEFAULT '',
+    saved_tokens INTEGER NOT NULL DEFAULT 0,
+    upstream_key TEXT NOT NULL DEFAULT '',
     ip TEXT NOT NULL DEFAULT '',
     ua TEXT NOT NULL DEFAULT ''
   )`,
@@ -79,6 +81,24 @@ const SCHEMA_STATEMENTS = [
     cost REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, key_id, model, provider_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS combos (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    models TEXT NOT NULL DEFAULT '[]',
+    strategy TEXT NOT NULL DEFAULT 'fallback',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS key_usage (
+    provider_id TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    PRIMARY KEY (provider_id, key_id)
+  )`,
 ];
 
 async function initSchema(env) {
@@ -91,8 +111,15 @@ async function initSchema(env) {
   if (curN < 2) {
     try { await db.prepare("SELECT smart_route FROM logs LIMIT 1").first(); }
     catch { try { await db.prepare("ALTER TABLE logs ADD COLUMN smart_route TEXT NOT NULL DEFAULT ''").run(); } catch { /* column exists */ } }
-    await setSetting(env, 'schema_version', String(SCHEMA_VERSION));
   }
+  /* --- v3 migration: logs.saved_tokens + logs.upstream_key --- */
+  if (curN < 3) {
+    try { await db.prepare("SELECT saved_tokens FROM logs LIMIT 1").first(); }
+    catch { try { await db.prepare("ALTER TABLE logs ADD COLUMN saved_tokens INTEGER NOT NULL DEFAULT 0").run(); } catch { /* column exists */ } }
+    try { await db.prepare("SELECT upstream_key FROM logs LIMIT 1").first(); }
+    catch { try { await db.prepare("ALTER TABLE logs ADD COLUMN upstream_key TEXT NOT NULL DEFAULT ''").run(); } catch { /* column exists */ } }
+  }
+  if (curN < SCHEMA_VERSION) await setSetting(env, 'schema_version', String(SCHEMA_VERSION));
   MEM.schemaReady = true;
 }
 
@@ -141,6 +168,13 @@ async function getSiteSettings(env) {
     playgroundEnabled: true,   // free playground on the public site
     playgroundRpm: 6,          // max playground requests/minute per IP
     publicStatus: true,        // show live provider status board on the site
+    /* v3 — token saver, output style, hedging, relay */
+    tokenSaver: 'balanced',    // off | light | balanced | aggressive
+    outputStyle: 'off',        // off | concise | caveman | lazy
+    hedgeMs: 0,                // 0 = off; e.g. 250 races the 2 best channels in parallel
+    relayEnabled: false,       // route upstream calls through a deployed Worker relay
+    relayUrl: '',              // e.g. https://my-router.workers.dev
+    relayToken: '',            // shared secret (RELAY_TOKEN on the relay Worker)
   };
   const s = await getSettingJson(env, 'site_settings', null);
   const merged = { ...def, ...(s || {}) };
@@ -154,6 +188,9 @@ async function getSiteSettings(env) {
     }
   }
   if (!['smart', 'weighted'].includes(merged.routingMode)) merged.routingMode = 'smart';
+  if (!TOKEN_SAVER_MODES.includes(merged.tokenSaver)) merged.tokenSaver = 'balanced';
+  if (!Object.prototype.hasOwnProperty.call(OUTPUT_STYLES, merged.outputStyle)) merged.outputStyle = 'off';
+  setRelayCache(merged);
   return merged;
 }
 async function saveSiteSettings(env, patch) {
@@ -170,20 +207,39 @@ async function saveSiteSettings(env, patch) {
   for (const k of ['playgroundEnabled', 'publicStatus']) {
     if (patch[k] !== undefined) next[k] = !!patch[k];
   }
+  if (patch.tokenSaver !== undefined) next.tokenSaver = TOKEN_SAVER_MODES.includes(patch.tokenSaver) ? patch.tokenSaver : cur.tokenSaver;
+  if (patch.outputStyle !== undefined) next.outputStyle = Object.prototype.hasOwnProperty.call(OUTPUT_STYLES, patch.outputStyle) ? patch.outputStyle : cur.outputStyle;
+  if (patch.hedgeMs !== undefined) next.hedgeMs = clampInt(patch.hedgeMs, 0, 5000, cur.hedgeMs || 0);
+  if (patch.relayUrl !== undefined) {
+    const u = String(patch.relayUrl || '').trim().replace(/\/+$/, '');
+    next.relayUrl = /^https?:\/\//i.test(u) ? u.slice(0, 300) : '';
+  }
+  if (patch.relayToken !== undefined) next.relayToken = String(patch.relayToken || '').slice(0, 300);
+  if (patch.relayEnabled !== undefined) next.relayEnabled = !!patch.relayEnabled;
   await setSettingJson(env, 'site_settings', next);
+  setRelayCache(next);
   return next;
 }
 
 /* ---------- providers ---------- */
+function normalizeProviderKey(k) {
+  return {
+    id: k.id || uid(), label: k.label || '', value: k.value || '',
+    accountId: String(k.accountId || '').trim(),
+    rpmLimit: clampInt(k.rpmLimit, 0, 100000, 0),
+    enabled: k.enabled !== false, status: k.status || 'unknown',
+    failCount: k.failCount || 0, coolUntil: k.coolUntil || 0, lastLatency: k.lastLatency || null,
+    usedRequests: clampInt(k.usedRequests, 0, 1e12, 0),
+    usedTokens: clampInt(k.usedTokens, 0, 1e15, 0),
+    usedUsd: clampFloat(k.usedUsd, 0, 1e9, 0),
+    lastUsedAt: k.lastUsedAt || null,
+  };
+}
 function providerFromRow(row) {
   return {
     id: row.id, name: row.name, preset: row.preset, type: row.type, baseUrl: row.base_url,
     models: jsonSafeParse(row.models, []), modelMapping: jsonSafeParse(row.model_mapping, {}),
-    keys: (jsonSafeParse(row.keys, []) || []).map(k => ({
-      id: k.id || uid(), label: k.label || '', value: k.value || '',
-      enabled: k.enabled !== false, status: k.status || 'unknown',
-      failCount: k.failCount || 0, coolUntil: k.coolUntil || 0, lastLatency: k.lastLatency || null,
-    })),
+    keys: (jsonSafeParse(row.keys, []) || []).map(normalizeProviderKey),
     weight: row.weight, priority: row.priority, enabled: !!row.enabled, notes: row.notes || '',
     status: row.status, latencyMs: row.latency_ms, testedAt: row.tested_at,
     createdAt: row.created_at, updatedAt: row.updated_at,
@@ -193,11 +249,7 @@ function providerToRow(p) {
   return [
     p.id, p.name, p.preset || 'custom', p.type || 'openai', p.baseUrl,
     JSON.stringify(p.models || []), JSON.stringify(p.modelMapping || {}),
-    JSON.stringify((p.keys || []).map(k => ({
-      id: k.id || uid(), label: k.label || '', value: k.value || '',
-      enabled: k.enabled !== false, status: k.status || 'unknown',
-      failCount: k.failCount || 0, coolUntil: k.coolUntil || 0, lastLatency: k.lastLatency || null,
-    }))),
+    JSON.stringify((p.keys || []).map(normalizeProviderKey)),
     clampInt(p.weight, 1, 100, 10), clampInt(p.priority, 0, 100, 0), p.enabled ? 1 : 0,
     String(p.notes || ''), p.status || 'unknown', p.latencyMs == null ? null : clampInt(p.latencyMs, 0, 10 * 60 * 1000, null),
     p.testedAt || null, p.createdAt || nowISO(), p.updatedAt || nowISO(),
@@ -205,11 +257,34 @@ function providerToRow(p) {
 }
 const PROVIDER_COLS = 'id, name, preset, type, base_url, models, model_mapping, keys, weight, priority, enabled, notes, status, latency_ms, tested_at, created_at, updated_at';
 
+/* merge per-account usage counters (key_usage table) into provider keys */
+async function mergeKeyUsage(env, list) {
+  try {
+    const { results } = await env.DB.prepare('SELECT provider_id, key_id, requests, tokens, cost, last_used_at FROM key_usage').all();
+    if (!results || !results.length) return list;
+    const map = new Map();
+    for (const r of results) map.set(r.provider_id + ':' + r.key_id, r);
+    for (const p of list) {
+      for (const k of p.keys || []) {
+        const u = map.get(p.id + ':' + k.id);
+        if (u) {
+          k.usedRequests = u.requests || 0;
+          k.usedTokens = u.tokens || 0;
+          k.usedUsd = u.cost || 0;
+          k.lastUsedAt = u.last_used_at || null;
+        }
+      }
+    }
+  } catch { /* key_usage table may not exist yet */ }
+  return list;
+}
+
 async function listProviders(env) {
   const now = nowMs();
   if (MEM.providersCache.data && now - MEM.providersCache.at < 10000) return MEM.providersCache.data;
   const { results } = await env.DB.prepare(`SELECT ${PROVIDER_COLS} FROM providers ORDER BY priority DESC, created_at ASC`).all();
   const list = (results || []).map(providerFromRow);
+  await mergeKeyUsage(env, list);
   MEM.providersCache = { at: now, data: list };
   return list;
 }
@@ -232,8 +307,61 @@ async function upsertProvider(env, p) {
 }
 async function deleteProvider(env, id) {
   await env.DB.prepare('DELETE FROM providers WHERE id = ?').bind(id).run();
+  try { await env.DB.prepare('DELETE FROM key_usage WHERE provider_id = ?').bind(id).run(); } catch { /* optional */ }
   invalidateProviders();
   invalidatePublicStats();
+}
+
+/* ---------- combos (multi-model fallback chains) ---------- */
+function comboFromRow(row) {
+  return {
+    id: row.id, name: row.name, models: jsonSafeParse(row.models, []),
+    strategy: row.strategy || 'fallback', enabled: !!row.enabled,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+async function listCombos(env) {
+  const now = nowMs();
+  if (MEM.combosCache.data && now - MEM.combosCache.at < 10000) return MEM.combosCache.data;
+  let list = [];
+  try {
+    const { results } = await env.DB.prepare('SELECT id, name, models, strategy, enabled, created_at, updated_at FROM combos ORDER BY created_at ASC').all();
+    list = (results || []).map(comboFromRow);
+  } catch { list = []; }
+  MEM.combosCache = { at: now, data: list };
+  return list;
+}
+function invalidateCombos() { MEM.combosCache = { at: 0, data: null }; }
+async function getCombo(env, id) {
+  const row = await env.DB.prepare('SELECT id, name, models, strategy, enabled, created_at, updated_at FROM combos WHERE id = ?').bind(id).first();
+  return row ? comboFromRow(row) : null;
+}
+async function upsertCombo(env, c) {
+  await env.DB.prepare(`INSERT INTO combos (id, name, models, strategy, enabled, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name, models=excluded.models, strategy=excluded.strategy,
+      enabled=excluded.enabled, updated_at=excluded.updated_at`).bind(
+    c.id, c.name, JSON.stringify(c.models || []), c.strategy || 'fallback', c.enabled ? 1 : 0,
+    c.createdAt || nowISO(), c.updatedAt || nowISO()
+  ).run();
+  invalidateCombos();
+}
+async function deleteCombo(env, id) {
+  await env.DB.prepare('DELETE FROM combos WHERE id = ?').bind(id).run();
+  invalidateCombos();
+}
+function findCombo(combos, model) {
+  const raw = String(model || '').trim();
+  if (!raw) return null;
+  let name = null;
+  if (/^combo[:/]/i.test(raw)) name = raw.replace(/^combo[:/]/i, '').trim();
+  const lower = raw.toLowerCase();
+  for (const c of combos || []) {
+    if (!c.enabled) continue;
+    if (name && c.name.toLowerCase() === name.toLowerCase()) return c;
+    if (!name && c.name.toLowerCase() === lower) return c;
+  }
+  return null;
 }
 
 /* ---------- api keys ---------- */
@@ -291,14 +419,27 @@ async function deleteApiKey(env, id) {
 
 /* ---------- usage accounting ---------- */
 async function writeLogEntry(env, entry) {
-  await env.DB.prepare(`INSERT INTO logs (ts, key_id, key_name, provider_id, provider_name, model, channel_type, input_tokens, output_tokens, cost, latency_ms, status_code, ok, stream, error, smart_route, ip, ua)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+  await env.DB.prepare(`INSERT INTO logs (ts, key_id, key_name, provider_id, provider_name, model, channel_type, input_tokens, output_tokens, cost, latency_ms, status_code, ok, stream, error, smart_route, saved_tokens, upstream_key, ip, ua)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
     entry.ts || nowISO(), entry.keyId || '', entry.keyName || '', entry.providerId || '', entry.providerName || '',
     entry.model || '', entry.channelType || '', fmtTokens(entry.inputTokens), fmtTokens(entry.outputTokens),
     fmtCost(entry.cost), clampInt(entry.latencyMs, 0, 10 * 60 * 1000, 0), clampInt(entry.statusCode, 0, 599, 0),
     entry.ok ? 1 : 0, entry.stream ? 1 : 0, String(entry.error || '').slice(0, 500),
-    String(entry.smartRoute || '').slice(0, 300), entry.ip || '', String(entry.ua || '').slice(0, 250)
+    String(entry.smartRoute || '').slice(0, 300), clampInt(entry.savedTokens, 0, 1e12, 0),
+    String(entry.upstreamKey || '').slice(0, 120), entry.ip || '', String(entry.ua || '').slice(0, 250)
   ).run();
+}
+async function bumpUpstreamKeyUsage(env, providerId, keyId, tokens, cost) {
+  if (!providerId || !keyId) return;
+  try {
+    await env.DB.prepare(`INSERT INTO key_usage (provider_id, key_id, requests, tokens, cost, last_used_at)
+      VALUES (?, ?, 1, ?, ?, ?)
+      ON CONFLICT(provider_id, key_id) DO UPDATE SET
+        requests = requests + 1, tokens = tokens + excluded.tokens, cost = cost + excluded.cost,
+        last_used_at = excluded.last_used_at`).bind(
+      providerId, keyId, fmtTokens(tokens), fmtCost(cost || 0), nowISO()
+    ).run();
+  } catch { /* best effort */ }
 }
 async function bumpDailyUsage(env, e) {
   await env.DB.prepare(`INSERT INTO usage_daily (day, key_id, model, provider_id, requests, errors, input_tokens, output_tokens, cost)
@@ -432,6 +573,13 @@ const PRESET_HINTS = [
   { re: /api\.infermatic\.ai/i, preset: 'infermatic', type: 'openai', name: 'Infermatic' },
   { re: /api\.baseten\.co/i, preset: 'baseten', type: 'openai', name: 'Baseten' },
   { re: /api\.recraft\.ai/i, preset: 'recraft', type: 'openai', name: 'Recraft' },
+  { re: /api\.cloudflare\.com\/client\/v4/i, preset: 'cfapi', type: 'cfapi', name: 'Cloudflare Workers AI (REST)' },
+  { re: /models\.github\.ai/i, preset: 'github', type: 'openai', name: 'GitHub Models' },
+  { re: /api\.studio\.nebius\.ai/i, preset: 'nebius', type: 'openai', name: 'Nebius AI Studio' },
+  { re: /api\.scaleway\.ai/i, preset: 'scaleway', type: 'openai', name: 'Scaleway AI' },
+  { re: /api\.lambdalabs\.com/i, preset: 'lambda', type: 'openai', name: 'Lambda Labs' },
+  { re: /api\.featherless\.ai/i, preset: 'featherless', type: 'openai', name: 'Featherless AI' },
+  { re: /api\.kluster\.ai/i, preset: 'kluster', type: 'openai', name: 'Kluster AI' },
   { re: /localhost:11434|127\.0\.0\.1:11434/i, preset: 'ollama', type: 'openai', name: 'Ollama' },
   { re: /localhost:1234|127\.0\.0\.1:1234/i, preset: 'lmstudio', type: 'openai', name: 'LM Studio' },
 ];

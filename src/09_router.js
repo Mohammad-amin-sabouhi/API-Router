@@ -57,11 +57,75 @@ async function handleScheduled(event, env, ctx) {
   } catch { /* cron must never throw */ }
 }
 
+/* ================================================================
+   Relay endpoint — lets a local/self-hosted router (or any client
+   holding the shared token) forward upstream calls through this
+   deployed Worker. Useful when the local network cannot reach the
+   AI providers directly. Requires RELAY_TOKEN (env) or the
+   `relay_token` setting; private/loopback targets are blocked.
+   ================================================================ */
+function relayError(status, error, message) {
+  return jsonResp(status, { ok: false, error, message: message || error }, { 'X-Relay-Error': '1' });
+}
+async function handleRelay(request, env) {
+  if (request.method === 'GET') {
+    return jsonResp(200, { ok: true, relay: true, app: APP_NAME, version: APP_VERSION });
+  }
+  if (request.method !== 'POST') return relayError(405, 'method_not_allowed');
+  let token = env.RELAY_TOKEN || '';
+  if (!token) { try { token = await getSetting(env, 'relay_token', ''); } catch { /* no db */ } }
+  if (!token) return relayError(503, 'relay_disabled', 'Set RELAY_TOKEN on this Worker (or save relay_token in settings) to enable the relay.');
+  const provided = request.headers.get('X-Relay-Token') || '';
+  if (!safeEqual(provided, String(token))) return relayError(401, 'relay_unauthorized');
+  let payload;
+  try { payload = await request.json(); } catch { return relayError(400, 'invalid_json'); }
+  const target = String((payload && payload.url) || '');
+  if (!/^https?:\/\//i.test(target)) return relayError(400, 'invalid_target');
+  if (isPrivateUrl(target) && env.RELAY_ALLOW_PRIVATE !== '1') return relayError(403, 'target_blocked', 'Private/loopback targets are blocked by the relay.');
+  const method = String((payload && payload.method) || 'POST').toUpperCase();
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) return relayError(400, 'invalid_method');
+  const headers = {};
+  for (const [k, v] of Object.entries((payload && payload.headers) || {})) {
+    if (!v) continue;
+    const lk = k.toLowerCase();
+    if (['host', 'content-length', 'connection', 'cf-connecting-ip', 'x-relay-token'].includes(lk)) continue;
+    headers[k] = String(v);
+  }
+  let body;
+  if (payload && payload.bodyB64) {
+    try { body = bytesFromB64(String(payload.bodyB64)); } catch { return relayError(400, 'bad_body_b64'); }
+  } else if (payload && payload.body !== undefined && payload.body !== null) {
+    body = typeof payload.body === 'string' ? payload.body : JSON.stringify(payload.body);
+  }
+  const timeoutMs = clampInt(payload && payload.timeoutMs, 1000, 300000, 120000);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const init = { method, headers, signal: ctrl.signal };
+    if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body;
+    const res = await fetch(target, init);
+    clearTimeout(timer);
+    const outHeaders = new Headers();
+    for (const h of ['content-type', 'cache-control', 'retry-after', 'x-request-id']) {
+      const v = res.headers.get(h);
+      if (v) outHeaders.set(h, v);
+    }
+    outHeaders.set('X-Relay-Upstream-Status', String(res.status));
+    return new Response(res.body, { status: res.status, headers: outHeaders });
+  } catch (e) {
+    clearTimeout(timer);
+    return relayError(502, 'relay_upstream_error', String((e && e.message) || e));
+  }
+}
+
 async function handleFetch(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
 
   try {
+    /* ---------- relay (Worker as egress proxy for local routers) ---------- */
+    if (path === '/api/relay' || path === '/api/relay/health') return handleRelay(request, env);
+
     /* ---------- static assets ---------- */
     if (path === '/_a/public.css') return textAssetResp(request, ASSETS.publicCss, 'text/css');
     if (path === '/_a/public.js') return textAssetResp(request, ASSETS.publicJs, 'application/javascript');
@@ -73,7 +137,12 @@ async function handleFetch(request, env, ctx) {
 
     /* ---------- health ---------- */
     if (path === '/healthz' || path === '/health') {
-      return jsonResp(200, { ok: true, app: APP_NAME, version: APP_VERSION, db: !!env.DB, ai: !!env.AI });
+      return jsonResp(200, {
+        ok: true, app: APP_NAME, version: APP_VERSION, db: !!env.DB, ai: !!env.AI,
+        runtime: env.__runtime || 'worker',
+        tunnel: env.__tunnel ? 'managed' : undefined,
+        relay: !!(env.RELAY_TOKEN || (env.__relayReady)),
+      });
     }
 
     /* ---------- public API (LLM gateway) ---------- */
@@ -117,6 +186,10 @@ export default {
   },
   async scheduled(event, env, ctx) {
     return handleScheduled(event, env, ctx);
+  },
+  /* Node self-host injects a proxy-aware fetch (HTTP/HTTPS/SOCKS5) here */
+  setUpstreamFetch(fn) {
+    MEM.upstreamFetch = typeof fn === 'function' ? fn : null;
   },
 };
 

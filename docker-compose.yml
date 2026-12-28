@@ -1,0 +1,31 @@
+services:
+  api-router:
+    build: .
+    container_name: api-router
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - ALL_PROXY=${ALL_PROXY:-}
+      - NO_PROXY=${NO_PROXY:-}
+      - TUNNEL=${TUNNEL:-}
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
+      - RELAY_TOKEN=${RELAY_TOKEN:-}
+    restart: unless-stopped
+
+  # Optional: run Cloudflare Tunnel as a separate container (profile: tunnel)
+  #   docker compose --profile tunnel up -d
+  # In the Cloudflare dashboard point the tunnel's public hostname to
+  # http://api-router:8787
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: api-router-tunnel
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on:
+      - api-router
+    restart: unless-stopped

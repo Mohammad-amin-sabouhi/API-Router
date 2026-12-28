@@ -49,6 +49,13 @@ const PRESETS = {
   /* --- special --- */
   pollinations:{ name: 'Pollinations (رایگان، بدون کلید)', baseUrl: 'https://text.pollinations.ai/openai', type: 'openai', color: '#34d399', docs: 'pollinations.ai', free: true },
   cfworkers:  { name: 'Cloudflare Workers AI', baseUrl: 'https://workers.ai',                      type: 'workers',   color: '#f6821f', docs: 'developers.cloudflare.com/workers-ai', free: true },
+  cfapi:      { name: 'Cloudflare Workers AI (REST / چند اکانت)', baseUrl: 'https://api.cloudflare.com/client/v4', type: 'cfapi', color: '#f6821f', docs: 'developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility', free: true },
+  github:     { name: 'GitHub Models',   baseUrl: 'https://models.github.ai/inference',           type: 'openai',    color: '#6e40c9', docs: 'docs.github.com/github-models' },
+  nebius:     { name: 'Nebius AI Studio', baseUrl: 'https://api.studio.nebius.ai/v1',             type: 'openai',    color: '#22c55e', docs: 'studio.nebius.ai' },
+  scaleway:   { name: 'Scaleway AI',     baseUrl: 'https://api.scaleway.ai/v1',                   type: 'openai',    color: '#8b5cf6', docs: 'scaleway.com/en/product/ai' },
+  lambda:     { name: 'Lambda Labs',     baseUrl: 'https://api.lambdalabs.com/v1',                type: 'openai',    color: '#7c3aed', docs: 'lambdalabs.com' },
+  featherless:{ name: 'Featherless AI',  baseUrl: 'https://api.featherless.ai/v1',                type: 'openai',    color: '#f97316', docs: 'featherless.ai' },
+  kluster:    { name: 'Kluster AI',      baseUrl: 'https://api.kluster.ai/v1',                    type: 'openai',    color: '#0ea5e9', docs: 'kluster.ai' },
   llamaapi:    { name: 'Llama API',      baseUrl: 'https://api.llama-api.com/v1',                  type: 'openai',    color: '#0866ff', docs: 'llama-api.com' },
   recraft:     { name: 'Recraft (تصویر)', baseUrl: 'https://external.api.recraft.ai/v1',            type: 'openai',    color: '#e11d48', docs: 'recraft.ai' },
   ollama:     { name: 'Ollama (محلی)',   baseUrl: 'http://localhost:11434/v1',                      type: 'openai',    color: '#a3a3a3', docs: 'ollama.com' },

@@ -157,6 +157,49 @@ export function installMockUpstream() {
       return new Response('<!DOCTYPE html><html><head><title>Welcome</title></head><body><h1>Welcome</h1></body></html>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }
 
+    /* ---- Cloudflare Workers AI REST (multi-account) ---- */
+    if (url.startsWith('https://api.cloudflare.com/client/v4/accounts/')) {
+      const acc = url.match(/accounts\/([^/]+)/)[1];
+      const auth = headers['authorization'] || '';
+      if (auth.includes('bad-token')) return json({ success: false, errors: [{ message: 'Invalid API Token' }] }, 401);
+      if (url.includes('/ai/models/search')) {
+        return json({ success: true, result: [{ name: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' }, { name: '@cf/baai/bge-m3' }] });
+      }
+      if (url.includes('/ai/v1/models')) {
+        return json({ object: 'list', data: [{ id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' }] });
+      }
+      if (url.includes('/ai/v1/chat/completions')) {
+        if (body.stream) return openaiStream(body.model, body);
+        const r = OPENAI_TEXT(body.model, body);
+        r.choices[0].message.content = 'CF[' + acc + ']:' + r.choices[0].message.content;
+        return json(r);
+      }
+      if (url.includes('/ai/v1/embeddings')) {
+        return json({ object: 'list', model: body.model, data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2, 0.3] }], usage: { prompt_tokens: 4, total_tokens: 4 } });
+      }
+    }
+
+    /* ---- latency test providers (hedging) ---- */
+    if (url.startsWith('https://api.slow.test')) {
+      await new Promise(r => setTimeout(r, 450));
+      return json(OPENAI_TEXT(body.model, body));
+    }
+    if (url.startsWith('https://api.fast.test')) {
+      return json(OPENAI_TEXT(body.model, body));
+    }
+
+    /* ---- relay mock (simulates a deployed Worker /api/relay) ---- */
+    if (url.startsWith('https://relay.test/api/relay')) {
+      if (headers['x-relay-token'] !== 'relay-secret') {
+        return new Response(JSON.stringify({ ok: false, error: 'relay_unauthorized' }), { status: 401, headers: { 'Content-Type': 'application/json', 'X-Relay-Error': '1' } });
+      }
+      const target = body && body.url;
+      if (!target) return json({ ok: false, error: 'invalid_target' }, 400);
+      const r2 = await globalThis.fetch(target, { method: (body && body.method) || 'POST', headers: (body && body.headers) || {}, body: body && body.body });
+      const out = new Response(r2.body, { status: r2.status, headers: { 'Content-Type': r2.headers.get('Content-Type') || 'application/json', 'X-Relay-Upstream-Status': String(r2.status) } });
+      return out;
+    }
+
     /* ---- error providers ---- */
     if (url.startsWith('https://api.err500.test')) return json({ error: { message: 'upstream exploded', type: 'server_error', code: 500 } }, 500);
     if (url.startsWith('https://api.err401.test')) return json({ error: { message: 'bad key', type: 'invalid_request_error', code: 'invalid_api_key' } }, 401);

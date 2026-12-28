@@ -180,8 +180,9 @@ async function proxyRawPassthrough(request, env, ctx, opts) {
   let lastError = null, lastStatus = 502;
   for (const attempt of plan) {
     const engine = ENGINE_TYPES.has(attempt.provider.type) ? attempt.provider.type : 'openai';
-    if (engine !== 'openai') { lastError = `this endpoint requires an OpenAI-compatible provider`; lastStatus = 400; continue; }
-    const url = upstreamUrl('openai', attempt.provider.baseUrl, kind);
+    if (engine !== 'openai' && engine !== 'cfapi') { lastError = `this endpoint requires an OpenAI-compatible provider`; lastStatus = 400; continue; }
+    const base = engine === 'cfapi' ? cfApiBase(attempt.provider, attempt.key) : attempt.provider.baseUrl;
+    const url = upstreamUrl('openai', base, kind);
     const headers = upstreamHeaders('openai', attempt.key.value);
     headers['Content-Type'] = request.headers.get('Content-Type') || 'application/octet-stream';
     const t0 = nowMs();
@@ -189,7 +190,7 @@ async function proxyRawPassthrough(request, env, ctx, opts) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), clampInt(site.upstreamTimeoutMs, 5000, 600000, 120000));
-      res = await fetch(url, { method: 'POST', headers, body: buf, signal: ctrl.signal });
+      res = await upFetch(url, { method: 'POST', headers, body: buf, signal: ctrl.signal });
       clearTimeout(timer);
     } catch (e) {
       lastError = String((e && e.message) || e); lastStatus = 502;

@@ -123,6 +123,10 @@ const MEM = {
   errWindow: new Map(),    // providerId -> recent outcomes [{ok,ts}] (smart routing score)
   pgLimiter: new Map(),    // playground ip -> { n, resetAt }
   rpmWindow: new Map(),    // apiKeyId -> [ts,…] sliding minute (fast RPM limiter)
+  keyRpmWindow: new Map(), // upstream keyId -> [ts,…] sliding minute (per-account RPM)
+  relay: null,             // { url, token } when relay routing is enabled
+  upstreamFetch: null,     // Node-injected proxy-aware fetch (HTTP/SOCKS5)
+  combosCache: { at: 0, data: null },
   autoProvidersDone: false,
   lastCleanup: 0,
 };

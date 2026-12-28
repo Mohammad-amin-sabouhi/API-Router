@@ -1,0 +1,25 @@
+# Copy to wrangler.toml, fill in your D1 database id, then:
+#   npx wrangler deploy
+name = "api-router"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "api-router"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Workers AI binding (optional — enables the built-in @cf/... models)
+[ai]
+binding = "AI"
+
+# Cron: hourly maintenance + automatic health-check sweep
+[triggers]
+crons = ["0 * * * *"]
+
+[vars]
+# Shared secret for /api/relay (lets a local Node router use this Worker
+# as an egress relay when providers are unreachable directly).
+# RELAY_TOKEN = "change-me-to-a-long-random-token"
+# Set to "1" only if the relay must be allowed to call private/loopback hosts.
+# RELAY_ALLOW_PRIVATE = "0"

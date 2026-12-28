@@ -37,4 +37,4 @@
    ================================================================ */
 
 const APP_NAME = 'API Router';
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '3.0.0';

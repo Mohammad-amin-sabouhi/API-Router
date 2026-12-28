@@ -40,15 +40,23 @@ async function getSessionSecret(env) {
   return s;
 }
 
-async function issueSession(env) {
+function isHttpsRequest(request) {
+  if (!request) return false;
+  try {
+    if (new URL(request.url).protocol === 'https:') return true;
+    return String(request.headers.get('X-Forwarded-Proto') || '').toLowerCase() === 'https';
+  } catch { return false; }
+}
+async function issueSession(env, request) {
   const secret = await getSessionSecret(env);
   const site = await getSiteSettings(env);
   const exp = nowMs() + clampInt(site.sessionHours, 1, 24 * 30, 24) * 3600 * 1000;
   const sig = await hmacHex(secret, `admin.${exp}`);
   const token = `${exp}.${sig}`;
+  const secure = isHttpsRequest(request) ? ' Secure;' : '';
   return {
     token,
-    cookie: `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${clampInt(site.sessionHours, 1, 24 * 30, 24) * 3600}`,
+    cookie: `${SESSION_COOKIE}=${token}; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=${clampInt(site.sessionHours, 1, 24 * 30, 24) * 3600}`,
   };
 }
 async function verifySession(request, env) {
@@ -63,8 +71,9 @@ async function verifySession(request, env) {
   const expect = await hmacHex(secret, `admin.${exp}`);
   return safeEqual(sig, expect);
 }
-function clearSessionCookie() {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+function clearSessionCookie(request) {
+  const secure = isHttpsRequest(request) ? ' Secure;' : '';
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly;${secure} SameSite=Strict; Max-Age=0`;
 }
 
 /* login rate limit (per isolate, per IP) */

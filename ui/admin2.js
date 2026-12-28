@@ -112,7 +112,10 @@ function providerSection(p, open, idx) {
           <div class="kr-main">
             <span class="status-dot ${statusDotCls(k.status)}"></span>
             <span class="kr-label">${esc(k.label || (PRESETS[p.preset] || {}).name || 'Key')}</span>
+            ${k.accountId ? `<span class="kr-secret" dir="ltr" title="${esc(k.accountId)}">${esc(k.accountId.slice(0, 6) + '…' + k.accountId.slice(-4))}</span>` : ''}
             <span class="kr-secret">${esc(k.value.slice(0, 6) + '••••••••' + k.value.slice(-4))}</span>
+            ${k.rpmLimit ? `<span class="pm-badge" title="${esc(t('prov.rpmLimit'))}">${icon('gauge',10)} ${k.rpmLimit}/m</span>` : ''}
+            ${(k.usedRequests || 0) > 0 ? `<span class="pm-badge" title="${esc(t('prov.keyUsage'))}">${icon('chart',10)} ${fmtNum(k.usedRequests)} ${esc(t('unit.req'))} · ${fmtNum(k.usedTokens || 0)} ${esc(t('unit.tok'))}</span>` : ''}
             ${k.status === 'invalid' ? `<span class="badge bad">${esc(t('st.invalid'))}</span>` : ''}
             ${k.lastLatency ? `<span class="kr-lat">${icon('zap',10)} ${k.lastLatency}ms</span>` : ''}
           </div>
@@ -206,6 +209,7 @@ function openProviderModal(p) {
           <option value="anthropic" ${(p && p.type) === 'anthropic' ? 'selected' : ''}>Anthropic Messages</option>
           <option value="gemini" ${(p && p.type) === 'gemini' ? 'selected' : ''}>Google Gemini native</option>
           <option value="workers" ${(p && p.type) === 'workers' ? 'selected' : ''}>${esc(t('prov.typeWorkers'))}</option>
+          <option value="cfapi" ${(p && p.type) === 'cfapi' ? 'selected' : ''}>${esc(t('prov.typeCfapi'))}</option>
         </select>
       </div>
       <div class="form-row">
@@ -221,8 +225,8 @@ function openProviderModal(p) {
       </div>
       <div class="form-group">
         <label class="field-label">${icon('keys',13)} ${esc(t('prov.keys'))}</label>
-        <textarea class="input mono" id="pmKeys" dir="ltr" placeholder="${esc(t('prov.keysPh'))}">${esc(p ? p.keys.map(k => k.value).join('\n') : '')}</textarea>
-        <div class="field-hint">${esc(t('prov.keysHint'))}</div>
+        <textarea class="input mono" id="pmKeys" dir="ltr" placeholder="${esc(t('prov.keysPh'))}">${esc(p ? p.keys.map(k => (p.type === 'cfapi' ? [k.accountId || '', k.value, k.label || ''].join('|').replace(/\|+$/, '') : k.value)).join('\n') : '')}</textarea>
+        <div class="field-hint" id="pmKeysHint">${esc(t('prov.keysHint'))}</div>
       </div>
       <div class="form-group">
         <label class="field-label" style="justify-content:space-between">
@@ -261,6 +265,25 @@ function openProviderModal(p) {
     </div>`;
   const bd = openModal(html, true);
 
+  const syncTypeHints = (typeChanged) => {
+    const ty = bd.querySelector('#pmType').value;
+    const hint = bd.querySelector('#pmKeysHint');
+    const keysEl = bd.querySelector('#pmKeys');
+    const baseEl = bd.querySelector('#pmBase');
+    if (typeChanged) {
+      const cur = baseEl.value.trim();
+      const presetBases = new Set(Object.values(PRESETS).map(x => x.baseUrl));
+      if (ty === 'cfapi' && (!cur || presetBases.has(cur))) baseEl.value = PRESETS.cfapi.baseUrl;
+      else if (ty !== 'cfapi' && cur === PRESETS.cfapi.baseUrl) baseEl.value = PRESETS.openai.baseUrl;
+    }
+    if (ty === 'cfapi') {
+      keysEl.placeholder = 'accountId|apiToken|label\naccountId|apiToken|label';
+      hint.textContent = t('prov.cfKeysHint');
+    } else {
+      keysEl.placeholder = t('prov.keysPh');
+      hint.textContent = t('prov.keysHint');
+    }
+  };
   const sel = id => {
     const pr = PRESETS[id];
     bd.querySelectorAll('.preset-tile').forEach(x => x.classList.toggle('on', x.dataset.preset === id));
@@ -269,15 +292,24 @@ function openProviderModal(p) {
       bd.querySelector('#pmType').value = pr.type;
     }
     if (!bd.querySelector('#pmName').value) bd.querySelector('#pmName').value = pr.name;
+    syncTypeHints();
   };
   bd.querySelectorAll('.preset-tile').forEach(b => b.onclick = () => sel(b.dataset.preset));
-  if (isNew) sel('openai');
+  bd.querySelector('#pmType').onchange = () => syncTypeHints(true);
+  if (isNew) sel('openai'); else syncTypeHints();
   bd.querySelector('#pmCancel').onclick = closeModal;
   bd.querySelector('#pmFetch').onclick = async () => {
     const btn = bd.querySelector('#pmFetch');
     btn.disabled = true;
     try {
-      const j = await api('/providers/fetch-models-preview', 'POST', { baseUrl: bd.querySelector('#pmBase').value, type: bd.querySelector('#pmType').value, key: (bd.querySelector('#pmKeys').value.split('\n')[0] || '').trim() });
+      const ty = bd.querySelector('#pmType').value;
+      const firstLine = (bd.querySelector('#pmKeys').value.split('\n')[0] || '').trim();
+      let key = firstLine, accountId = '';
+      if (ty === 'cfapi') {
+        const parts = firstLine.split('|').map(s => s.trim());
+        accountId = parts[0] || ''; key = parts[1] || '';
+      }
+      const j = await api('/providers/fetch-models-preview', 'POST', { baseUrl: bd.querySelector('#pmBase').value, type: ty, key, accountId });
       if (j.models && j.models.length) { bd.querySelector('#pmModels').value = j.models.join('\n'); toastDone(j.models.length + ' ' + t('common.model')); }
       else {
         /* show exactly what was called so a wrong Base URL is easy to spot */
@@ -305,6 +337,11 @@ function openProviderModal(p) {
       notes: bd.querySelector('#pmNotes').value,
     };
     if (payload.type === 'workers') { payload.baseUrl = 'https://workers.ai'; payload.keys = 'cf-ai-binding'; }
+    else if (payload.type === 'cfapi') {
+      if (!payload.baseUrl) payload.baseUrl = 'https://api.cloudflare.com/client/v4';
+      if (!/^https?:\/\//i.test(payload.baseUrl)) { toastErr(t('prov.err.baseUrl')); return; }
+      if (!payload.keys.trim()) { toastErr(t('prov.err.keys')); return; }
+    }
     else {
       if (!/^https?:\/\//i.test(payload.baseUrl)) { toastErr(t('prov.err.baseUrl')); return; }
       if (!payload.keys.trim()) { toastErr(t('prov.err.keys')); return; }
@@ -315,7 +352,10 @@ function openProviderModal(p) {
       closeModal(); toastDone(t('prov.saved'));
       await loadProviders(); renderChrome();
       if (RT.view === 'providers') renderProvidersInner($('#main')); else setView(RT.view);
-    } catch (e) { toastErr(e.data && e.data.error === 'no_keys' ? t('prov.err.keys') : undefined); }
+    } catch (e) {
+      const code = e.data && e.data.error;
+      toastErr(code === 'no_keys' ? t('prov.err.keys') : code === 'account_id_required' ? t('prov.err.accountId') : undefined);
+    }
   };
 }
 function jsonOr(str, dflt) { try { const v = JSON.parse(str); return v || dflt; } catch { return dflt; } }
@@ -670,6 +710,90 @@ function showKeyCreated(k) {
   bd.querySelector('#kcDone').onclick = closeModal;
 }
 
+/* ==================== COMBOS ==================== */
+async function renderCombos(main) {
+  main.innerHTML = `<div class="view">${viewHead('exchange', 'nav.combos', 'combo.sub', `<div class="top-actions"><button class="btn primary" id="comboAdd">${icon('plus',15)} ${esc(t('combo.new'))}</button></div>`)}${esc(t('common.loading'))}</div>`;
+  let j;
+  try { j = await api('/combos'); } catch { return; }
+  const combos = j.combos || [];
+  main.innerHTML = `
+  <div class="view">
+    ${viewHead('exchange', 'nav.combos', 'combo.sub', `<div class="top-actions"><button class="btn primary" id="comboAdd">${icon('plus',15)} ${esc(t('combo.new'))}</button></div>`)}
+    <div class="kr-note" style="margin-bottom:12px">${icon('info',12)} ${esc(t('combo.hint'))}</div>
+    ${combos.length ? `<div class="panel"><div class="panel-body" style="padding:0"><div class="table-wrap"><table class="tbl">
+      <thead><tr><th>${esc(t('combo.name'))}</th><th>${esc(t('combo.models'))}</th><th>${esc(t('combo.strategy'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead>
+      <tbody>${combos.map(c => `<tr>
+        <td class="td-strong">${esc(c.name)}<div class="td-mono" style="font-size:.68rem;color:var(--text3)" dir="ltr">combo:${esc(c.name)}</div></td>
+        <td>${(c.models || []).map(m => `<span class="pm-badge mono" dir="ltr" style="margin:2px">${esc(m)}</span>`).join('')}</td>
+        <td>${esc(t('combo.strategy.' + c.strategy))}</td>
+        <td>${c.enabled ? `<span class="badge ok">${esc(t('common.enabled'))}</span>` : `<span class="badge idle">${esc(t('common.disabled'))}</span>`}</td>
+        <td class="td-actions">
+          <button class="kr-btn" data-act="edit" data-id="${c.id}" title="${esc(t('actions.edit'))}">${icon('pencil',13)}</button>
+          <button class="kr-btn danger" data-act="del" data-id="${c.id}" title="${esc(t('actions.delete'))}">${icon('trash',13)}</button>
+        </td>
+      </tr>`).join('')}</tbody></table></div></div></div>`
+      : emptyState('exchange', t('combo.empty'), t('combo.emptySub'), `<button class="btn primary" id="comboAdd2">${icon('plus',15)} ${esc(t('combo.new'))}</button>`)}
+  </div>`;
+  const open = (c) => openComboModal(c, () => renderCombos(main));
+  const addBtn = main.querySelector('#comboAdd'); if (addBtn) addBtn.onclick = () => open(null);
+  const addBtn2 = main.querySelector('#comboAdd2'); if (addBtn2) addBtn2.onclick = () => open(null);
+  main.querySelectorAll('[data-act="edit"]').forEach(b => b.onclick = () => open(combos.find(c => c.id === b.dataset.id)));
+  main.querySelectorAll('[data-act="del"]').forEach(b => b.onclick = async () => {
+    const c = combos.find(x => x.id === b.dataset.id);
+    if (await confirmDialog({ text: esc(t('combo.confirmDel', { name: c.name })), danger: true })) {
+      try { await api('/combos/' + c.id, 'DELETE'); toastDone(t('toast.deleted')); renderCombos(main); } catch { toastErr(); }
+    }
+  });
+}
+function openComboModal(c, onDone) {
+  const isNew = !c;
+  const html = `
+    <div class="modal-head">
+      <span class="mh-ic">${icon('exchange',18)}</span>
+      <div><div class="modal-title">${esc(isNew ? t('combo.new') : t('combo.edit'))}</div><div class="modal-sub">${esc(t('combo.sub'))}</div></div>
+      <button class="icon-btn modal-x">${icon('x',14)}</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <div class="form-group"><label class="field-label">${esc(t('combo.name'))}</label><input class="input" id="cmName" value="${esc(c ? c.name : '')}" placeholder="my-coding-stack" /></div>
+        <div class="form-group"><label class="field-label">${esc(t('combo.strategy'))}</label>
+          <select class="input" id="cmStrategy">
+            <option value="fallback" ${!c || c.strategy === 'fallback' ? 'selected' : ''}>${esc(t('combo.strategy.fallback'))}</option>
+            <option value="round-robin" ${c && c.strategy === 'round-robin' ? 'selected' : ''}>${esc(t('combo.strategy.round-robin'))}</option>
+            <option value="fastest" ${c && c.strategy === 'fastest' ? 'selected' : ''}>${esc(t('combo.strategy.fastest'))}</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="field-label">${esc(t('combo.models'))}</label>
+        <textarea class="input mono" id="cmModels" dir="ltr" placeholder="claude-sonnet-4-5&#10;openai/gpt-4o&#10;cfapi/@cf/meta/llama-3.3-70b-instruct-fp8-fast">${esc(c ? (c.models || []).join('\n') : '')}</textarea>
+        <div class="field-hint">${esc(t('combo.modelsHint'))}</div>
+      </div>
+      <label class="check-row"><input type="checkbox" id="cmEnabled" ${!c || c.enabled ? 'checked' : ''} /> ${esc(t('common.enabled'))}</label>
+    </div>
+    <div class="modal-acts">
+      <button class="btn" id="cmCancel">${icon('x',14)} ${esc(t('actions.cancel'))}</button>
+      <button class="btn primary" id="cmSave">${icon('check',14)} ${esc(t('actions.save'))}</button>
+    </div>`;
+  const bd = openModal(html, true);
+  bd.querySelector('#cmCancel').onclick = closeModal;
+  bd.querySelector('#cmSave').onclick = async () => {
+    const payload = {
+      name: bd.querySelector('#cmName').value.trim(),
+      strategy: bd.querySelector('#cmStrategy').value,
+      models: bd.querySelector('#cmModels').value,
+      enabled: bd.querySelector('#cmEnabled').checked,
+    };
+    if (!payload.name) { toastErr(t('err.required')); return; }
+    if (!payload.models.trim()) { toastErr(t('combo.err.models')); return; }
+    try {
+      if (isNew) await api('/combos', 'POST', payload);
+      else await api('/combos/' + c.id, 'PUT', payload);
+      closeModal(); toastDone(t('toast.saved')); onDone();
+    } catch (e) { toastErr(e.data && e.data.error === 'models_required' ? t('combo.err.models') : undefined); }
+  };
+}
+
 /* ==================== LOGS ==================== */
 async function renderLogs(main) {
   const f = STATE.logsFilters;
@@ -720,14 +844,15 @@ async function renderLogs(main) {
     if (!rows.length) { wrap.innerHTML = `<div style="padding:26px;text-align:center;color:var(--text3)">${esc(t('logs.empty'))}</div>`; }
     else {
       wrap.innerHTML = `<div class="table-wrap"><table class="tbl">
-        <thead><tr><th>${esc(t('common.time'))}</th><th>${esc(t('common.key'))}</th><th>${esc(t('common.provider'))}</th><th>${esc(t('common.model'))}</th><th>${esc(t('logs.in'))}</th><th>${esc(t('logs.out'))}</th><th>${esc(t('common.cost'))}</th><th>${esc(t('logs.latency'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead>
+        <thead><tr><th>${esc(t('common.time'))}</th><th>${esc(t('common.key'))}</th><th>${esc(t('common.provider'))}</th><th>${esc(t('common.model'))}</th><th>${esc(t('logs.in'))}</th><th>${esc(t('logs.out'))}</th><th>${esc(t('logs.saved'))}</th><th>${esc(t('common.cost'))}</th><th>${esc(t('logs.latency'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead>
         <tbody>${rows.map(r => `<tr>
           <td class="td-mono">${esc(fmtDateTime(r.ts))}</td>
           <td class="td-strong">${esc(r.key_name || '—')}</td>
-          <td>${esc(r.provider_name || '—')}</td>
+          <td>${esc(r.provider_name || '—')}${r.upstream_key ? `<div class="td-mono" style="font-size:.62rem;color:var(--text3)" dir="ltr">${esc(r.upstream_key)}</div>` : ''}</td>
           <td class="td-mono">${esc(r.model)}${r.stream ? ' <span class="badge idle" style="font-size:.56rem">SSE</span>' : ''}${smartBadge(r.smart_route)}</td>
           <td class="num">${fmtNum(r.input_tokens)}</td>
           <td class="num">${fmtNum(r.output_tokens)}</td>
+          <td class="num">${r.saved_tokens ? fmtNum(r.saved_tokens) : '—'}</td>
           <td class="num">$${fmtCost(r.cost)}</td>
           <td class="num">${fmtNum(r.latency_ms)}ms</td>
           <td>${r.ok ? `<span class="badge ok">${r.status_code}</span>` : `<span class="badge bad">${r.status_code}</span>`}</td>
@@ -760,9 +885,9 @@ async function renderLogs(main) {
     try {
       const j = await api('/logs?' + params.toString());
       const rows = j.logs || [];
-      const head = 'time,key,provider,model,input,output,cost_usd,latency_ms,status,stream,smart_route,error';
+      const head = 'time,key,provider,upstream_key,model,input,output,saved_tokens,cost_usd,latency_ms,status,stream,smart_route,error';
       const csv = [head, ...rows.map(r => [
-        r.ts, r.key_name, r.provider_name, r.model, r.input_tokens, r.output_tokens, r.cost, r.latency_ms, r.status_code, r.stream ? 'yes' : 'no', '"' + String(r.smart_route || '').replace(/"/g, '""') + '"', '"' + String(r.error || '').replace(/"/g, '""').slice(0, 200) + '"',
+        r.ts, r.key_name, r.provider_name, '"' + String(r.upstream_key || '').replace(/"/g, '""') + '"', r.model, r.input_tokens, r.output_tokens, r.saved_tokens || 0, r.cost, r.latency_ms, r.status_code, r.stream ? 'yes' : 'no', '"' + String(r.smart_route || '').replace(/"/g, '""') + '"', '"' + String(r.error || '').replace(/"/g, '""').slice(0, 200) + '"',
       ].join(','))].join('\n');
       downloadFile('api-router-logs.csv', csv, 'text/csv');
     } catch { toastErr(); }
@@ -905,14 +1030,24 @@ function renderDocs(main) {
   });
 }
 
-/* ==================== CLOUDFLARE WORKERS AI ==================== */
+/* ==================== CLOUDFLARE (binding + multi-account + tunnel) ==================== */
 async function renderWorkersAI(main) {
   main.innerHTML = `<div class="view">${viewHead('sparkle', 'nav.workersai', 'wa.sub')}<div class="panel"><div class="panel-body">${esc(t('common.loading'))}</div></div></div>`;
-  let j;
-  try { j = await api('/workers-ai'); } catch { return; }
+  let j, cf, tn, sys;
+  try {
+    [j, cf, tn, sys] = await Promise.all([
+      api('/workers-ai').catch(() => ({})),
+      api('/cf-accounts').catch(() => ({ ok: false, providers: [] })),
+      api('/tunnel').catch(() => ({ ok: false, available: false })),
+      api('/system').catch(() => ({})),
+    ]);
+  } catch { return; }
   const binding = !!j.binding;
   const prov = j.provider;
   const models = j.models || [];
+  const cfProvs = cf.providers || [];
+  const tunnelAvailable = !!tn.available;
+  const tunnelRunning = !!tn.running;
 
   main.innerHTML = `
   <div class="view">
@@ -948,6 +1083,90 @@ async function renderWorkersAI(main) {
       </div>
     </div>
 
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">${icon('layers',16)} ${esc(t('cf.accounts'))}
+        <span class="badge acc" style="margin-inline-start:8px">${cfProvs.reduce((a, p) => a + (p.accounts || []).length, 0)}</span>
+        <div class="chipbar" style="margin-inline-start:auto">
+          ${cfProvs.length ? `<button class="btn sm" id="cfFetchModels">${icon('refresh',13)} ${esc(t('prov.fetch'))}</button>` : ''}
+          <button class="btn sm primary" id="cfAdd">${icon('plus',13)} ${esc(t('cf.add'))}</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="kr-note" style="margin-bottom:10px">${icon('info',12)} ${esc(t('cf.hint'))}</div>
+        ${cfProvs.length ? cfProvs.map(p => `
+          <div style="margin-bottom:14px">
+            <div class="prov-line" style="margin-bottom:6px">
+              <span class="status-dot ${statusDotCls(p.status)}"></span>
+              <span class="provider-name">${esc(p.name)}</span>
+              <span class="pm-badge">${icon('model',10)} ${(p.models || []).length} ${esc(t('common.model'))}</span>
+              ${p.latencyMs ? `<span class="pm-badge">${icon('zap',10)} ${p.latencyMs}ms</span>` : ''}
+              ${p.enabled ? '' : `<span class="badge idle">${esc(t('common.disabled'))}</span>`}
+            </div>
+            <div class="table-wrap"><table class="tbl">
+              <thead><tr><th>${esc(t('cf.label'))}</th><th>Account ID</th><th>${esc(t('cf.token'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('cf.usage'))}</th><th></th></tr></thead>
+              <tbody>${(p.accounts || []).map(a => `<tr>
+                <td class="td-strong">${esc(a.label || '—')}</td>
+                <td class="td-mono" dir="ltr">${esc(a.accountId || '—')}</td>
+                <td class="td-mono" dir="ltr">${esc(a.tokenMasked || '—')}</td>
+                <td><span class="status-dot ${statusDotCls(a.status)}"></span> ${esc(t('st.' + (a.status === 'valid' ? 'valid' : a.status === 'invalid' ? 'invalid' : a.status === 'warn' ? 'warn' : 'unknown')))}${a.lastLatency ? ` · ${a.lastLatency}ms` : ''}</td>
+                <td class="td-mono">${fmtNum(a.usedRequests || 0)} ${esc(t('unit.req'))} · ${fmtNum(a.usedTokens || 0)} ${esc(t('unit.tok'))}</td>
+                <td class="td-actions">
+                  <button class="kr-btn" data-cf-act="test" data-p="${p.id}" data-k="${a.keyId}" title="${esc(t('prov.test'))}">${icon('zap',13)}</button>
+                  <button class="kr-btn" data-cf-act="toggle" data-p="${p.id}" data-k="${a.keyId}" data-en="${a.enabled ? '0' : '1'}" title="${esc(a.enabled ? t('actions.disable') : t('actions.enable'))}">${icon(a.enabled ? 'off' : 'check',13)}</button>
+                  <button class="kr-btn danger" data-cf-act="remove" data-p="${p.id}" data-k="${a.keyId}" title="${esc(t('actions.delete'))}">${icon('trash',13)}</button>
+                </td>
+              </tr>`).join('')}</tbody>
+            </table></div>
+          </div>`).join('') : `<div style="padding:10px;color:var(--text3);font-size:.8rem">${esc(t('cf.empty'))}</div>`}
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head">${icon('globe',16)} ${esc(t('tunnel.title'))}
+        ${tunnelAvailable ? `<span class="badge ${tunnelRunning ? 'ok' : 'idle'}" style="margin-inline-start:8px">${tunnelRunning ? esc(t('tunnel.running')) : esc(t('tunnel.stopped'))}</span>` : ''}
+      </div>
+      <div class="panel-body">
+        ${!tunnelAvailable ? `<div class="kr-note">${icon('info',12)} ${esc(t('tunnel.workerNote'))}</div>` : `
+        <div class="set-row">
+          <div class="sr-info">
+            <div class="sr-title">${esc(t('tunnel.publicUrl'))}</div>
+            <div class="sr-sub" dir="ltr">${tn.url ? `<span class="mono">${esc(tn.url)}</span>` : esc(t('tunnel.noUrl'))}</div>
+          </div>
+          <div class="chipbar">
+            ${tn.url ? `<button class="btn sm" id="tnCopy">${icon('copy',13)} ${esc(t('actions.copy'))}</button>` : ''}
+            ${tunnelRunning
+              ? `<button class="btn sm" id="tnStop">${icon('off',13)} ${esc(t('tunnel.stop'))}</button><button class="btn sm" id="tnRestart">${icon('refresh',13)} ${esc(t('tunnel.restart'))}</button>`
+              : `<button class="btn sm primary" id="tnStart">${icon('zap',13)} ${esc(t('tunnel.start'))}</button>`}
+            ${tn.binary && !tn.binary.found ? `<button class="btn sm" id="tnInstall">${icon('download',13)} ${esc(t('tunnel.install'))}</button>` : ''}
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="sr-info"><div class="sr-title">${esc(t('tunnel.localUrl'))}</div><div class="sr-sub mono" dir="ltr">${esc(tn.localUrl || '')}</div></div>
+          <div class="sr-info"><div class="sr-title">${esc(t('tunnel.binary'))}</div><div class="sr-sub mono" dir="ltr">${tn.binary && tn.binary.found ? esc(tn.binary.path) + ' (' + esc(tn.binary.source) + ')' : esc(t('tunnel.binaryMissing'))}</div></div>
+        </div>
+        ${tn.lastError ? `<div class="kr-note" style="color:var(--bad)">${icon('alert',12)} ${esc(tn.lastError)}</div>` : ''}
+        <div class="form-row3" style="margin-top:8px">
+          <div class="form-group"><label class="field-label">${esc(t('tunnel.mode'))}</label>
+            <select class="input" id="tnMode">
+              <option value="quick" ${(tn.config && tn.config.mode) !== 'token' ? 'selected' : ''}>${esc(t('tunnel.mode.quick'))}</option>
+              <option value="token" ${(tn.config && tn.config.mode) === 'token' ? 'selected' : ''}>${esc(t('tunnel.mode.token'))}</option>
+            </select>
+          </div>
+          <div class="form-group"><label class="field-label">${esc(t('tunnel.token'))}</label><input class="input mono" id="tnToken" dir="ltr" type="password" placeholder="${tn.config && tn.config.tokenSet ? '••••••••' : 'eyJhIjoi…'}" /></div>
+          <div class="form-group"><label class="field-label">${esc(t('tunnel.customUrl'))}</label><input class="input mono" id="tnUrl" dir="ltr" placeholder="https://ai.example.com" value="${esc((tn.config && tn.config.url) || '')}" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label class="field-label">${esc(t('tunnel.customArgs'))}</label><input class="input mono" id="tnArgs" dir="ltr" placeholder="--protocol quic" value="${esc((tn.config && tn.config.customArgs) || '')}" /><div class="field-hint">${esc(t('tunnel.argsHint'))}</div></div>
+          <div class="form-group" style="display:flex;align-items:flex-end;gap:10px;padding-bottom:8px">
+            <label class="check-row"><input type="checkbox" id="tnAuto" ${!tn.config || tn.config.autoDownload !== false ? 'checked' : ''} /> ${esc(t('tunnel.autoDownload'))}</label>
+            <button class="btn" id="tnSave">${icon('save',14)} ${esc(t('actions.save'))}</button>
+          </div>
+        </div>
+        ${(tn.logTail && tn.logTail.length) ? `<pre class="mono" dir="ltr" style="max-height:120px;overflow:auto;font-size:.66rem;background:var(--paper-2);border:1px solid var(--ink);padding:8px;margin-top:8px">${esc(tn.logTail.join('\n'))}</pre>` : ''}
+        `}
+      </div>
+    </div>
+
     <div class="panel">
       <div class="panel-head">${icon('model',16)} ${esc(t('wa.models'))} <span class="badge acc" style="margin-inline-start:8px">${models.length}</span></div>
       <div class="panel-body" style="padding:0">
@@ -955,7 +1174,7 @@ async function renderWorkersAI(main) {
           <thead><tr><th>${esc(t('models.name'))}</th><th>${esc(t('wa.kind'))}</th><th>${esc(t('common.status'))}</th></tr></thead>
           <tbody>${models.map(m => {
             const kind = /bge|embed/i.test(m) ? t('wa.kindEmbed') : /whisper/i.test(m) ? t('wa.kindSTT') : /flux|sdxl|imagen/i.test(m) ? t('wa.kindImage') : t('wa.kindChat');
-            const on = prov && (prov.models || []).includes(m);
+            const on = (prov && (prov.models || []).includes(m)) || cfProvs.some(p => (p.models || []).includes(m));
             return `<tr><td class="td-mono td-strong">${esc(m)}</td><td>${esc(kind)}</td>
               <td>${on ? `<span class="badge ok">✓ ${esc(t('common.enabled'))}</span>` : `<span class="badge idle">${esc(t('common.disabled'))}</span>`}</td></tr>`;
           }).join('')}</tbody>
@@ -989,11 +1208,134 @@ async function renderWorkersAI(main) {
     try { await api('/workers-ai', 'POST', { action: 'refresh-models' }); toastDone(t('wa.modelsRefreshed')); renderWorkersAI(main); }
     catch { toastErr(); }
   };
+
+  /* multi-account REST actions */
+  const cfAdd = main.querySelector('#cfAdd');
+  if (cfAdd) cfAdd.onclick = () => openCfAccountModal(cfProvs, () => renderWorkersAI(main));
+  const cfFetch = main.querySelector('#cfFetchModels');
+  if (cfFetch) cfFetch.onclick = async () => {
+    cfFetch.classList.add('testing');
+    try {
+      let total = 0;
+      for (const p of cfProvs) {
+        const r = await api('/cf-accounts', 'POST', { action: 'fetch-models', providerId: p.id });
+        total += r.count || 0;
+      }
+      toastDone(t('cf.modelsFetched', { n: total }));
+      renderWorkersAI(main); await loadProviders();
+    } catch (e) { toastErr(e.data && e.data.error === 'no_models' ? t('cf.noModels') : undefined); }
+    finally { cfFetch.classList.remove('testing'); }
+  };
+  main.querySelectorAll('[data-cf-act]').forEach(b => b.onclick = async () => {
+    const act = b.dataset.cfAct, providerId = b.dataset.p, keyId = b.dataset.k;
+    try {
+      if (act === 'test') {
+        b.classList.add('testing');
+        const r = await api('/cf-accounts', 'POST', { action: 'test', providerId, keyId });
+        if (r.result.status === 'valid') toastDone(t('prov.testOk', { ms: r.result.latency }));
+        else toast(t('prov.testErr') + (r.result.error ? ' — ' + r.result.error : ''), { type: 'bad', icon: 'alert' });
+      } else if (act === 'toggle') {
+        await api('/cf-accounts', 'POST', { action: 'toggle', providerId, keyId, enabled: b.dataset.en === '1' });
+      } else if (act === 'remove') {
+        if (!(await confirmDialog({ text: esc(t('cf.confirmRemove')), danger: true }))) return;
+        await api('/cf-accounts', 'POST', { action: 'remove', providerId, keyId });
+        toastDone(t('toast.deleted'));
+      }
+      renderWorkersAI(main); await loadProviders(); renderChrome();
+    } catch { toastErr(); }
+  });
+
+  /* tunnel actions */
+  const tnCopy = main.querySelector('#tnCopy');
+  if (tnCopy) tnCopy.onclick = async () => { if (await copyText(tn.url)) toastDone(t('actions.copied')); };
+  const tnConfig = () => ({
+    mode: main.querySelector('#tnMode').value,
+    token: main.querySelector('#tnToken').value.trim() || undefined,
+    url: main.querySelector('#tnUrl').value.trim(),
+    customArgs: main.querySelector('#tnArgs').value.trim(),
+    autoDownload: main.querySelector('#tnAuto').checked,
+  });
+  const tnPost = async (action, extra) => {
+    try {
+      const r = await api('/tunnel', 'POST', { action, ...(extra || {}) });
+      if (r.ok === false && r.error) toastErr(r.error);
+      else if (r.lastError && action !== 'stop') toast(r.lastError, { type: 'bad', icon: 'alert' });
+      renderWorkersAI(main);
+      return r;
+    } catch (e) { toastErr(e.data && e.data.error); return null; }
+  };
+  const tnStart = main.querySelector('#tnStart');
+  if (tnStart) tnStart.onclick = () => tnPost('start', { config: tnConfig() });
+  const tnStop = main.querySelector('#tnStop');
+  if (tnStop) tnStop.onclick = () => tnPost('stop');
+  const tnRestart = main.querySelector('#tnRestart');
+  if (tnRestart) tnRestart.onclick = () => tnPost('restart', { config: tnConfig() });
+  const tnSave = main.querySelector('#tnSave');
+  if (tnSave) tnSave.onclick = async () => {
+    try { await api('/tunnel', 'POST', { action: 'config', config: tnConfig() }); toastDone(t('toast.saved')); renderWorkersAI(main); } catch { toastErr(); }
+  };
+  const tnInstall = main.querySelector('#tnInstall');
+  if (tnInstall) tnInstall.onclick = async () => {
+    tnInstall.classList.add('testing');
+    const el = toast(t('tunnel.installing'), { type: 'info', icon: 'download', timeout: 0 });
+    try { const r = await api('/tunnel', 'POST', { action: 'install' }); el.remove(); toastDone(t('tunnel.installed')); renderWorkersAI(main); }
+    catch (e) { el.remove(); toastErr(e.data && e.data.error); }
+  };
+}
+
+function openCfAccountModal(providers, onDone) {
+  const html = `
+    <div class="modal-head">
+      <span class="mh-ic">${icon('sparkle',18)}</span>
+      <div><div class="modal-title">${esc(t('cf.add'))}</div><div class="modal-sub">${esc(t('cf.addSub'))}</div></div>
+      <button class="icon-btn modal-x">${icon('x',14)}</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <div class="form-group"><label class="field-label">${esc(t('cf.label'))}</label><input class="input" id="cfLabel" placeholder="Account 1" /></div>
+        <div class="form-group"><label class="field-label">${esc(t('cf.provider'))}</label>
+          <select class="input" id="cfProvider">
+            <option value="">${esc(t('cf.newProvider'))}</option>
+            ${providers.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-group"><label class="field-label">Account ID</label><input class="input mono" id="cfAccountId" dir="ltr" placeholder="${esc(t('cf.accountIdPh'))}" /><div class="field-hint">${esc(t('cf.accountIdHint'))}</div></div>
+      <div class="form-group"><label class="field-label">API Token</label><input class="input mono" id="cfToken" dir="ltr" type="password" placeholder="cf-…" /><div class="field-hint">${esc(t('cf.tokenHint'))}</div></div>
+      <div class="form-group"><label class="field-label">${esc(t('prov.models'))}</label><textarea class="input mono" id="cfModels" dir="ltr" placeholder="@cf/meta/llama-3.3-70b-instruct-fp8-fast&#10;@cf/baai/bge-m3"></textarea><div class="field-hint">${esc(t('cf.modelsHint'))}</div></div>
+    </div>
+    <div class="modal-acts">
+      <button class="btn" id="cfCancel">${icon('x',14)} ${esc(t('actions.cancel'))}</button>
+      <button class="btn primary" id="cfSave">${icon('check',14)} ${esc(t('actions.save'))}</button>
+    </div>`;
+  const bd = openModal(html, true);
+  bd.querySelector('#cfCancel').onclick = closeModal;
+  bd.querySelector('#cfSave').onclick = async () => {
+    const token = bd.querySelector('#cfToken').value.trim();
+    if (!token) { toastErr(t('cf.err.token')); return; }
+    const models = bd.querySelector('#cfModels').value.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+    try {
+      await api('/cf-accounts', 'POST', {
+        action: 'add',
+        providerId: bd.querySelector('#cfProvider').value || undefined,
+        name: bd.querySelector('#cfLabel').value.trim() || undefined,
+        label: bd.querySelector('#cfLabel').value.trim(),
+        accountId: bd.querySelector('#cfAccountId').value.trim(),
+        token, models,
+      });
+      closeModal(); toastDone(t('cf.added')); onDone();
+    } catch (e) {
+      const code = e.data && e.data.error;
+      toastErr(code === 'account_id_required' ? t('prov.err.accountId') : code === 'duplicate_account' ? t('cf.err.duplicate') : undefined);
+    }
+  };
 }
 
 /* ==================== SETTINGS ==================== */
 async function renderSettings(main) {
   if (!STATE.settings) { try { await loadSettings(); } catch { return; } }
+  let sys = null;
+  try { sys = await api('/system'); } catch { /* optional */ }
   const s = STATE.settings;
   main.innerHTML = `
   <div class="view">
@@ -1102,12 +1444,67 @@ async function renderSettings(main) {
             </div>
           </div>
           <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('set.hedge'))}</div><div class="sr-sub">${esc(t('set.hedge.sub'))}</div></div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input class="input mono" type="number" min="0" max="5000" step="50" id="gsHedge" value="${s.hedgeMs ?? 0}" style="width:100px" dir="ltr" />
+              <span style="font-size:.72rem;color:var(--text3)">ms</span>
+            </div>
+          </div>
+          <div class="set-row">
             <div class="sr-info"><div class="sr-title">${esc(t('set.healthCheckNow'))}</div><div class="sr-sub">${esc(t('set.healthCheckNow.sub'))}</div></div>
             <button class="btn" id="gsHealthCheck">${icon('zap',14)} ${esc(t('prov.testKeys'))}</button>
           </div>
           <div class="set-row">
             <button class="btn primary" id="gsRoutingSave" style="margin-inline-start:auto">${icon('save',14)} ${esc(t('actions.save'))}</button>
           </div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="set-head"><span class="sh-ic">${icon('zap',16)}</span>${esc(t('set.tokenSaver'))}</div>
+        <div class="set-body">
+          <div class="sr-sub" style="margin:-6px 0 4px">${esc(t('set.tokenSaver.sub'))}</div>
+          <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('set.tokenSaver.mode'))}</div><div class="sr-sub">${esc(t('set.tokenSaver.modeSub'))}</div></div>
+            <select class="input" id="gsTokenSaver" style="width:auto">
+              ${['off','light','balanced','aggressive'].map(v => `<option value="${v}" ${(s.tokenSaver || 'balanced') === v ? 'selected' : ''}>${esc(t('ts.' + v))}</option>`).join('')}
+            </select>
+          </div>
+          <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('set.outputStyle'))}</div><div class="sr-sub">${esc(t('set.outputStyle.sub'))}</div></div>
+            <select class="input" id="gsOutputStyle" style="width:auto">
+              ${['off','concise','caveman','lazy'].map(v => `<option value="${v}" ${(s.outputStyle || 'off') === v ? 'selected' : ''}>${esc(t('os.' + v))}</option>`).join('')}
+            </select>
+          </div>
+          <div class="set-row">
+            <button class="btn primary" id="gsTokenSave" style="margin-inline-start:auto">${icon('save',14)} ${esc(t('actions.save'))}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="set-head"><span class="sh-ic">${icon('network',16)}</span>${esc(t('set.relay'))}</div>
+        <div class="set-body">
+          <div class="sr-sub" style="margin:-6px 0 4px">${esc(t('set.relay.sub'))}</div>
+          <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('set.relay.enabled'))}</div><div class="sr-sub">${esc(t('set.relay.enabledSub'))}</div></div>
+            <div class="seg" id="setRelay">
+              <button data-v="1" class="${s.relayEnabled ? 'on' : ''}">${esc(t('common.enabled'))}</button>
+              <button data-v="0" class="${!s.relayEnabled ? 'on' : ''}">${esc(t('common.disabled'))}</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label class="field-label">${esc(t('set.relay.url'))}</label><input class="input mono" id="gsRelayUrl" dir="ltr" placeholder="https://my-router.workers.dev" value="${esc(s.relayUrl || '')}" /></div>
+            <div class="form-group"><label class="field-label">${esc(t('set.relay.token'))}</label><input class="input mono" id="gsRelayToken" dir="ltr" type="password" placeholder="RELAY_TOKEN" value="${esc(s.relayToken || '')}" /></div>
+          </div>
+          <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('set.relay.test'))}</div><div class="sr-sub" id="relayTestRes">${esc(t('set.relay.testSub'))}</div></div>
+            <div class="chipbar">
+              <button class="btn" id="gsRelayTest">${icon('zap',14)} ${esc(t('set.relay.testBtn'))}</button>
+              <button class="btn primary" id="gsRelaySave">${icon('save',14)} ${esc(t('actions.save'))}</button>
+            </div>
+          </div>
+          <div class="kr-note">${icon('info',12)} ${esc(t('set.relay.proxyNote'))}</div>
         </div>
       </div>
 
@@ -1188,11 +1585,16 @@ async function renderSettings(main) {
         <div class="set-head"><span class="sh-ic">${icon('info',16)}</span>${esc(t('set.about'))}</div>
         <div class="set-body">
           <div class="sr-sub">${esc(t('set.about.body'))}</div>
-          <div class="sr-sub mono">v${APP_VERSION} · Cloudflare Workers + D1</div>
+          <div class="sr-sub mono">v${APP_VERSION} · ${sys && sys.runtime === 'node' ? 'Node.js ' + esc(sys.node || '') + ' · ' + esc(sys.platform || '') + '/' + esc(sys.arch || '') : 'Cloudflare Workers + D1'}</div>
+          ${sys ? `<div class="divider"></div>
+          <div class="kbd-row">${esc(t('sys.runtime'))} <span class="mono">${esc(sys.runtime)}${sys.memoryMb ? ' · ' + sys.memoryMb + 'MB' : ''}${sys.uptimeSec != null ? ' · ' + Math.round(sys.uptimeSec / 60) + 'm' : ''}</span></div>
+          <div class="kbd-row">${esc(t('sys.proxy'))} <span class="mono" dir="ltr">${sys.proxy ? esc(sys.proxy.url) : esc(t('sys.direct'))}</span></div>
+          <div class="kbd-row">${esc(t('sys.relay'))} <span class="mono" dir="ltr">${sys.relay && sys.relay.enabled ? esc(sys.relay.url) : esc(t('common.disabled'))}</span></div>
+          <div class="kbd-row">${esc(t('sys.tunnel'))} <span class="mono" dir="ltr">${sys.tunnel && sys.tunnel.available ? (sys.tunnel.running ? esc(sys.tunnel.url || t('tunnel.running')) : esc(t('tunnel.stopped'))) : esc(t('sys.workerPublic'))}</span></div>` : ''}
           <div class="divider"></div>
           <div class="kbd-row">${esc(t('set.sc.palette'))} <span class="kbd">Ctrl K</span></div>
           <div class="kbd-row">${esc(t('set.sc.sidebar'))} <span class="kbd">Ctrl B</span></div>
-          <div class="kbd-row">${esc(t('set.sc.views'))} <span class="kbd">1 – 8</span></div>
+          <div class="kbd-row">${esc(t('set.sc.views'))} <span class="kbd">1 – 9 / 0</span></div>
           <div class="kbd-row">${esc(t('set.sc.close'))} <span class="kbd">Esc</span></div>
         </div>
       </div>
@@ -1239,10 +1641,51 @@ async function renderSettings(main) {
         autoTestHours: +main.querySelector('#gsAutoTest').value || 0,
         smartRouting: (main.querySelector('#setSmart button.on') || { dataset: { v: '1' } }).dataset.v === '1',
         smartRouteStrict: (main.querySelector('#setStrict button.on') || { dataset: { v: '0' } }).dataset.v === '1',
+        hedgeMs: +main.querySelector('#gsHedge').value || 0,
       });
       STATE.settings = j.settings;
       toastDone(t('toast.saved'));
     } catch { toastErr(); }
+  };
+  main.querySelector('#gsTokenSave').onclick = async () => {
+    try {
+      const j = await api('/settings', 'PUT', {
+        tokenSaver: main.querySelector('#gsTokenSaver').value,
+        outputStyle: main.querySelector('#gsOutputStyle').value,
+      });
+      STATE.settings = j.settings;
+      toastDone(t('toast.saved'));
+    } catch { toastErr(); }
+  };
+  main.querySelectorAll('#setRelay button').forEach(b => b.onclick = () => {
+    main.querySelectorAll('#setRelay button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+  });
+  main.querySelector('#gsRelaySave').onclick = async () => {
+    try {
+      const j = await api('/settings', 'PUT', {
+        relayEnabled: main.querySelector('#setRelay button.on').dataset.v === '1',
+        relayUrl: main.querySelector('#gsRelayUrl').value.trim(),
+        relayToken: main.querySelector('#gsRelayToken').value.trim(),
+      });
+      STATE.settings = j.settings;
+      toastDone(t('toast.saved'));
+    } catch { toastErr(); }
+  };
+  main.querySelector('#gsRelayTest').onclick = async () => {
+    const btn = main.querySelector('#gsRelayTest');
+    const out = main.querySelector('#relayTestRes');
+    btn.classList.add('testing');
+    out.textContent = t('common.loading');
+    try {
+      const r = await api('/relay/test', 'POST', {
+        url: main.querySelector('#gsRelayUrl').value.trim(),
+        token: main.querySelector('#gsRelayToken').value.trim(),
+      });
+      if (r.ok) { out.textContent = t('set.relay.testOk', { ms: r.latency }); toastDone(t('set.relay.testOk', { ms: r.latency })); }
+      else { out.textContent = (r.error || ('HTTP ' + r.status)); toastErr(r.error || ('HTTP ' + r.status)); }
+    } catch (e) { out.textContent = t('toast.error'); toastErr(e.data && e.data.error); }
+    finally { btn.classList.remove('testing'); }
   };
   main.querySelector('#gsHealthCheck').onclick = async () => {
     const el = toast(t('prov.testAllRun', { n: STATE.providers.length }), { type: 'info', icon: 'zap', timeout: 0 });
@@ -1382,7 +1825,7 @@ function openPalette(prefill) {
   const drawList = () => {
     const q = qEl.value.trim().toLowerCase();
     const acts = paletteActions().map(a => ({ type: 'action', ...a }));
-    const views = VIEWS.map(v => ({ type: 'view', ic: { dashboard:'dashboard', providers:'layers', models:'model', keys:'keys', logs:'list', usage:'chart', docs:'book', workersai:'sparkle', settings:'settings' }[v] || 'chart', label: t('nav.' + v), view: v }));
+    const views = VIEWS.map(v => ({ type: 'view', ic: { dashboard:'dashboard', providers:'layers', models:'model', combos:'exchange', keys:'keys', logs:'list', usage:'chart', docs:'book', workersai:'sparkle', settings:'settings' }[v] || 'chart', label: t('nav.' + v), view: v }));
     const provs = STATE.providers.map(p => ({ type: 'prov', ic: 'layers', label: t('nav.providers') + ' › ' + p.name, view: 'providers', id: p.id }));
     const keys = STATE.keys.map(k => ({ type: 'key', ic: 'keys', label: t('nav.keys') + ' › ' + k.name, view: 'keys', id: k.id }));
     let items = [...acts, ...views, ...provs, ...keys];
@@ -1462,9 +1905,11 @@ function bindChrome() {
     if ($('.modal-backdrop') && e.key === 'Escape') { closeModal(); return; }
     if ($('.ctxmenu') && e.key === 'Escape') { closeMenus(); return; }
     if (e.target.matches('input,textarea,select')) return;
-    if (e.key >= '1' && e.key <= '8') {
+    if (e.key >= '1' && e.key <= '9') {
       const v = VIEWS[+e.key - 1];
       if (v) setView(v);
+    } else if (e.key === '0') {
+      setView(VIEWS[9]);
     }
   });
 }

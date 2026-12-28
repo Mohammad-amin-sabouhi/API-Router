@@ -4,12 +4,16 @@ import { spawn } from 'child_process';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { fileURLToPath } from 'url';
+
+const NODE_DIR = fileURLToPath(new URL('../node', import.meta.url));
 
 let PASS = 0, FAIL = 0;
 const ok = (cond, name) => { if (cond) { PASS++; console.log('  ✓', name); } else { FAIL++; console.error('  ✗ FAIL:', name); } };
 
 const PORT = 18791, UP_PORT = 19101;
-const DATA_DIR = '/tmp/api-router-node-test-' + Date.now();
+const DATA_DIR = path.join(os.tmpdir(), 'api-router-node-test-' + Date.now());
 
 /* ---------- mock upstream (plain Node http) ---------- */
 const upstream = http.createServer((req, res) => {
@@ -57,7 +61,7 @@ console.log('mock upstream ready :', UP_PORT);
 
 /* ---------- boot the gateway ---------- */
 const proc = spawn(process.execPath, ['server.js'], {
-  cwd: new URL('..', import.meta.url).pathname.replace(/\/$/, '') + '/node',
+  cwd: NODE_DIR,
   env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -148,7 +152,7 @@ try {
   /* restart persistence: kill, reboot on the same DATA_DIR, data must survive */
   await new Promise(resolve => { proc.kill('SIGINT'); proc.on('exit', resolve); setTimeout(resolve, 3000); });
   const proc2 = spawn(process.execPath, ['server.js'], {
-    cwd: new URL('..', import.meta.url).pathname.replace(/\/$/, '') + '/node',
+    cwd: NODE_DIR,
     env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
