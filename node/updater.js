@@ -145,7 +145,7 @@ function createUpdater(opts) {
       version = String(pkg.version || '');
     } catch { }
     try {
-      const v = JSON.parse(fs.readFileSync(path.join(appDir, '.version.json'), 'utf8'));
+      const v = JSON.parse(fs.readFileSync(path.join(appDir, '.version.json'), 'utf8').replace(/^\uFEFF/, ''));
       if (!version && v.version) version = String(v.version);
       if (v.commit) commit = String(v.commit);
     } catch { }
@@ -161,7 +161,7 @@ function createUpdater(opts) {
 
   function loadConfig() {
     try {
-      const c = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+      const c = JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, ''));
       if (c && typeof c === 'object') {
         if (typeof c.autoUpdate === 'boolean') state.autoUpdate = c.autoUpdate;
         if (c.lastCheck) state.lastCheck = c.lastCheck;
@@ -310,8 +310,10 @@ function createUpdater(opts) {
           fs.mkdirSync(path.dirname(dst), { recursive: true });
           fs.copyFileSync(src, dst);
         }
+        const newVersion = readLocal().version || info.version || '';
+        if (state.latest) state.latest = { ...state.latest, version: newVersion };
         fs.writeFileSync(path.join(appDir, '.version.json'), JSON.stringify({
-          version: info.version || readLocal().version,
+          version: newVersion,
           commit: info.commit || '',
           updatedAt: new Date().toISOString(),
         }, null, 2));
@@ -319,7 +321,7 @@ function createUpdater(opts) {
         state.available = false;
         state.pendingRestart = true;
         state.updatedAt = new Date().toISOString();
-        log(`updated to v${info.version || '?'}${info.commit ? ' (' + info.commit.slice(0, 7) + ')' : ''}`);
+        log(`updated to v${newVersion || '?'}${info.commit ? ' (' + info.commit.slice(0, 7) + ')' : ''}`);
       } finally {
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { }
       }

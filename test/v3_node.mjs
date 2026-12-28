@@ -190,16 +190,24 @@ try {
   ok(r.json.ok && r.json.running === false, 'tunnel stop');
   r = await api('POST', '/api/admin/tunnel', { headers: H, body: { action: 'start', config: { mode: 'token', token: 'tok-abc-123', url: 'https://ai.example.com', autoDownload: false } } });
   ok(r.json.ok && r.json.running === true && r.json.url === 'https://ai.example.com', 'tunnel start (named token mode) with custom url');
-  await new Promise(res => setTimeout(res, 300));
-  const argsText = fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8') : '';
+  let argsText = '';
+  for (let i = 0; i < 30; i++) {
+    await new Promise(res => setTimeout(res, 100));
+    argsText = fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8') : '';
+    if (argsText.includes('--token tok-abc-123')) break;
+  }
   ok(argsText.includes('--token tok-abc-123'), 'named tunnel passes --token to cloudflared');
   ok(argsText.includes('--protocol http2'), 'named tunnel also defaults to HTTP/2 transport');
   r = await api('POST', '/api/admin/tunnel', { headers: H, body: { action: 'stop' } });
   ok(r.json.ok && r.json.running === false, 'tunnel stopped after token mode');
   r = await api('POST', '/api/admin/tunnel', { headers: H, body: { action: 'start', config: { mode: 'quick', autoDownload: false, customArgs: '--protocol quic' } } });
   ok(r.json.ok && r.json.running === true, 'tunnel start with custom protocol override');
-  await new Promise(res => setTimeout(res, 300));
-  const quicArgs = fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8').trim().split('\n').pop() : '';
+  let quicArgs = '';
+  for (let i = 0; i < 30; i++) {
+    await new Promise(res => setTimeout(res, 100));
+    quicArgs = fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8').trim().split('\n').pop() : '';
+    if (quicArgs.includes('--protocol quic')) break;
+  }
   ok(quicArgs.includes('--protocol quic') && !quicArgs.includes('--protocol http2'), 'customArgs --protocol quic overrides the HTTP/2 default');
   r = await api('POST', '/api/admin/tunnel', { headers: H, body: { action: 'stop' } });
   ok(r.json.ok && r.json.running === false, 'tunnel stopped after custom protocol test');

@@ -46,8 +46,15 @@ if ! node -e "const [a,b]=process.versions.node.split('.').map(Number); process.
   fail "Node.js $(node -v) is too old — API Router needs Node.js 22.5 or newer."
 fi
 
+TMP="$(mktemp -d 2>/dev/null || mktemp -d -t api-router)"
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+
+# native curl on Git Bash/MSYS needs a Windows path for -o
+winpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
 if command -v curl >/dev/null 2>&1; then
-  DL() { curl -fsSL --retry 2 --connect-timeout 15 "$1" -o "$2"; }
+  DL() { curl -fsSL --retry 2 --connect-timeout 15 "$1" -o "$(winpath "$2")"; }
   GET() { curl -fsSL --retry 2 --connect-timeout 15 "$1"; }
 elif command -v wget >/dev/null 2>&1; then
   DL() { wget -q -O "$2" "$1"; }
@@ -55,10 +62,6 @@ elif command -v wget >/dev/null 2>&1; then
 else
   fail "curl or wget is required to download API Router."
 fi
-
-TMP="$(mktemp -d 2>/dev/null || mktemp -d -t api-router)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
 
 say "Querying GitHub for $REPO ($BRANCH)…"
 SHA="$(GET "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null | sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1 || true)"

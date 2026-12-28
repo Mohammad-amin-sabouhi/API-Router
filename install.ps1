@@ -96,7 +96,7 @@ try {
   $ver = "unknown"
   try { $ver = [string]((Get-Content (Join-Path $InstallDir "package.json") -Raw | ConvertFrom-Json).version) } catch { }
   $meta = @{ version = $ver; commit = $sha; updatedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json
-  Set-Content -Path (Join-Path $InstallDir ".version.json") -Value $meta -Encoding UTF8
+  [System.IO.File]::WriteAllText((Join-Path $InstallDir ".version.json"), $meta, (New-Object System.Text.UTF8Encoding($false)))
 
   Say ""
   Say ("API Router v{0} {1} successfully." -f $ver, $(if ($updating) { "updated" } else { "installed" }))
