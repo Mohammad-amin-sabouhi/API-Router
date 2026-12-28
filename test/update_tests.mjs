@@ -66,12 +66,12 @@ const mock = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ sha: NEW_SHA, commit: { committer: { date: '2026-12-28T00:00:00Z' } } }));
   }
-  if (req.url === '/test/repo/main/node/package.json') {
+  if (req.url === `/test/repo/${NEW_SHA}/node/package.json` || req.url === '/test/repo/main/node/package.json') {
     rawHits++;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ name: 'api-router', version: NEW_VERSION }));
   }
-  if (req.url === '/test/repo/tar.gz/refs/heads/main') {
+  if (req.url === `/test/repo/tar.gz/${NEW_SHA}` || req.url === '/test/repo/tar.gz/refs/heads/main') {
     tarHits++;
     res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': TARBALL.length });
     return res.end(TARBALL);

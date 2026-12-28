@@ -72,11 +72,15 @@ try {
 
   Say "Downloading source archive..."
   $zip = Join-Path $tmp "repo.zip"
-  try {
-    Get-File "https://codeload.github.com/$Repo/zip/refs/heads/$Branch" $zip
-  } catch {
-    Get-File "https://github.com/$Repo/archive/refs/heads/$Branch.zip" $zip
+  $downloaded = $false
+  $urls = @()
+  if ($sha) { $urls += "https://codeload.github.com/$Repo/zip/$sha" }
+  $urls += "https://codeload.github.com/$Repo/zip/refs/heads/$Branch"
+  $urls += "https://github.com/$Repo/archive/refs/heads/$Branch.zip"
+  foreach ($u in $urls) {
+    try { Get-File $u $zip; $downloaded = $true; break } catch { }
   }
+  if (-not $downloaded) { Fail "Download failed. Check your internet connection or proxy." }
 
   $srcRoot = Join-Path $tmp "src"
   Expand-Archive -Path $zip -DestinationPath $srcRoot -Force

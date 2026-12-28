@@ -208,8 +208,9 @@ function createUpdater(opts) {
       date = (c.commit && c.commit.committer && c.commit.committer.date) || '';
     } catch (e) { commitErr = e; }
     let remoteVersion = '';
+    const ref = sha || branch;
     try {
-      const res = await doFetch(`${rawBase}/${repo}/${branch}/node/package.json`, { timeoutMs: 12000 });
+      const res = await doFetch(`${rawBase}/${repo}/${ref}/node/package.json`, { timeoutMs: 12000 });
       if (res.ok) {
         const pkg = await res.json();
         remoteVersion = String(pkg.version || '');
@@ -217,7 +218,7 @@ function createUpdater(opts) {
     } catch { }
     if (!remoteVersion) {
       try {
-        const res = await doFetch(`${rawBase}/${repo}/${branch}/src/00_head.js`, { timeoutMs: 12000 });
+        const res = await doFetch(`${rawBase}/${repo}/${ref}/src/00_head.js`, { timeoutMs: 12000 });
         if (res.ok) {
           const t = await res.text();
           const m = t.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
@@ -279,9 +280,20 @@ function createUpdater(opts) {
   }
 
   async function downloadTarball() {
-    const url = `${codeloadBase}/${repo}/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
-    const res = await doFetch(url, { timeoutMs: 60000, redirect: 'follow' });
-    if (!res.ok) throw new Error('download failed: HTTP ' + res.status);
+    const sha = state.latest && state.latest.commit;
+    const urls = sha
+      ? [`${codeloadBase}/${repo}/tar.gz/${sha}`, `${codeloadBase}/${repo}/tar.gz/refs/heads/${encodeURIComponent(branch)}`]
+      : [`${codeloadBase}/${repo}/tar.gz/refs/heads/${encodeURIComponent(branch)}`];
+    let res = null;
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const r = await doFetch(url, { timeoutMs: 60000, redirect: 'follow' });
+        if (r.ok) { res = r; break; }
+        lastErr = new Error('download failed: HTTP ' + r.status);
+      } catch (e) { lastErr = e; }
+    }
+    if (!res) throw lastErr || new Error('download failed');
     const len = Number(res.headers.get('content-length') || 0);
     if (len > MAX_ARCHIVE_BYTES) throw new Error('archive too large');
     const ab = await res.arrayBuffer();

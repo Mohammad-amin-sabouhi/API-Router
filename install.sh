@@ -69,8 +69,10 @@ if [ -n "$SHA" ]; then say "Latest commit: ${SHA:0:7}"; else say "GitHub API una
 
 say "Downloading source archive…"
 TARBALL="$TMP/repo.tar.gz"
-if ! DL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" "$TARBALL"; then
-  DL "https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz" "$TARBALL" || fail "Download failed. Check your internet connection or proxy."
+if [ -n "$SHA" ]; then
+  DL "https://codeload.github.com/$REPO/tar.gz/$SHA" "$TARBALL" || DL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" "$TARBALL" || DL "https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz" "$TARBALL" || fail "Download failed. Check your internet connection or proxy."
+else
+  DL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" "$TARBALL" || DL "https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz" "$TARBALL" || fail "Download failed. Check your internet connection or proxy."
 fi
 
 mkdir -p "$TMP/src"
