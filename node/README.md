@@ -2,6 +2,17 @@
 
 همان دروازه، روی سرور یا سیستم شخصی شما — بدون هیچ وابستگی npm.
 
+## نصب سریع (یک دستور)
+
+```bash
+# مک / لینوکس
+curl -fsSL https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.sh | bash
+# ویندوز (PowerShell)
+irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
+```
+
+این دستور آخرین نسخه را از گیت‌هاب استعلام و دانلود می‌کند و در `./api-router` نصب می‌کند (داده‌های قبلی حفظ می‌شوند). راهنمای کامل: [INSTALL.md](../INSTALL.md).
+
 ## اجرا
 
 | سیستم | روش |
@@ -26,17 +37,20 @@
 ```bash
 node server.js [--port 8787] [--host 0.0.0.0] [--data ./data]
                [--tunnel] [--tunnel-token <token>] [--open] [--no-proxy]
+               [--no-update] [--update]
 ```
 
 | آرگومان | توضیح |
 | --- | --- |
 | `-p, --port <n>` | پورت HTTP (پیش‌فرض `8787`) |
 | `-H, --host <addr>` | آدرس اتصال (پیش‌فرض `0.0.0.0`) |
-| `-d, --data <dir>` | پوشه‌ی داده‌ها (دیتابیس `router.db` + `tunnel.json`) |
+| `-d, --data <dir>` | پوشه‌ی داده‌ها (دیتابیس `router.db` + `tunnel.json` + `update.json`) |
 | `--tunnel` | شروع تونل Cloudflare روی بوت (حالت سریع `trycloudflare.com`) |
 | `--tunnel-token <t>` | توکن تونل نام‌دار Cloudflare (دامنه‌ی ثابت) |
 | `--open` | باز کردن پنل در مرورگر پیش‌فرض |
 | `--no-proxy` | نادیده‌گرفتن متغیرهای پروکسی محیطی |
+| `--no-update` | غیرفعال‌کردن بررسی به‌روزرسانی خودکار |
+| `--update` | بررسی GitHub، نصب به‌روزرسانی در صورت وجود و خروج |
 | `-v, --version` / `-h, --help` | نسخه / راهنما |
 
 ## متغیرهای محیطی
@@ -52,6 +66,11 @@ node server.js [--port 8787] [--host 0.0.0.0] [--data ./data]
 | `CLOUDFLARED_BIN` | — | مسیر `cloudflared` موجود (در غیر این صورت PATH، `data/bin` یا دانلود خودکار) |
 | `RELAY_TOKEN` | — | فعال‌کردن `/api/relay` روی همین Node (برای رله‌کردن به این سرور) |
 | `RELAY_ALLOW_PRIVATE` | `0` | `1` = اجازه‌ی رله به آدرس‌های خصوصی/لوکال |
+| `UPDATE_CHECK=0` | — | غیرفعال‌کردن کامل بررسی به‌روزرسانی |
+| `UPDATE_AUTO=0` | — | فقط بررسی؛ بدون نصب/راه‌اندازی مجدد خودکار |
+| `UPDATE_INTERVAL_HOURS` | `6` | فاصله‌ی بررسی دوره‌ای به‌روزرسانی |
+| `UPDATE_REPO` / `UPDATE_BRANCH` | `Mohammad-amin-sabouhi/API-Router` / `main` | ریپو و شاخه‌ی مبدأ به‌روزرسانی |
+| `UPDATE_RESTART=0` | — | اعمال فایل‌ها بدون راه‌اندازی مجدد (برای supervisor) |
 
 نمونه:
 
@@ -74,6 +93,14 @@ node server.js --tunnel --open
 - **پروکسی:** `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` (پشتیبانی HTTP CONNECT و SOCKS5) — همه‌ی درخواست‌های بالادست از پروکسی عبور می‌کنند. `NO_PROXY` برای استثناها.
 - **رله:** یک Worker را با `RELAY_TOKEN` مستقر کنید و در پنل → تنظیمات → «رله و پروکسی خروجی» آدرس Worker و توکن را وارد و «استفاده از رله» را فعال کنید. دکمه‌ی «تست رله» اتصال و توکن را بررسی می‌کند.
 - **رله‌کردن به این Node:** با ست‌کردن `RELAY_TOKEN` روی Node، مسیر `/api/relay` روی همین سرور فعال می‌شود (با هدر `X-Relay-Token` یا `Authorization: Bearer`).
+
+## به‌روزرسانی خودکار
+
+- در **هر بار اجرا** (و هر ۶ ساعت در حین اجرا) نسخه/کامیت جدید از GitHub بررسی می‌شود؛ اگر نسخه‌ی جدیدتر باشد، آرشیو دانلود و فایل‌های برنامه جایگزین می‌شوند (پوشه‌ی `data/` دست‌نخورده می‌ماند) و برنامه خودکار راه‌اندازی مجدد می‌شود. اگر درخواستی در جریان باشد، راه‌اندازی مجدد به پایان آن موکول می‌شود.
+- در پنل → **تنظیمات → درباره**: نمایش نسخه‌ی فعلی و آخرین نسخه، دکمه‌ی «بررسی به‌روزرسانی»، «به‌روزرسانی و راه‌اندازی مجدد» و کلید خاموش/روشن کردن به‌روزرسانی خودکار.
+- کنترل دستی: `node server.js --update` (بررسی و نصب و خروج) و `node server.js --no-update`.
+- نسخه‌ی نصب‌شده و کامیت در `.version.json` کنار `server.js` ذخیره می‌شود؛ تنظیمات در `data/update.json`.
+- اگر `HTTPS_PROXY`/`ALL_PROXY` ست شده باشد، دانلود به‌روزرسانی هم از همان پروکسی عبور می‌کند.
 
 ## نکته‌ها
 

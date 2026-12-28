@@ -353,7 +353,7 @@ async function main() {
   r = await callJson('POST', '/api/admin/tunnel', { headers: H, body: { action: 'start' } });
   eq(r.res.status, 400, 'tunnel start unavailable on worker');
   r = await callJson('GET', '/api/admin/system', { headers: H });
-  ok(r.j.ok && r.j.runtime === 'worker' && r.j.version === '3.0.0', 'system endpoint reports runtime + version');
+  ok(r.j.ok && r.j.runtime === 'worker' && r.j.version === '3.1.0', 'system endpoint reports runtime + version');
   r = await callJson('PUT', '/api/admin/settings', { headers: H, body: { tokenSaver: 'aggressive', outputStyle: 'lazy', hedgeMs: 120 } });
   ok(r.j.settings.tokenSaver === 'aggressive' && r.j.settings.outputStyle === 'lazy' && r.j.settings.hedgeMs === 120, 'new settings round-trip');
   await callJson('PUT', '/api/admin/settings', { headers: H, body: { tokenSaver: 'balanced', outputStyle: 'off', hedgeMs: 0 } });

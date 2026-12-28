@@ -1337,6 +1337,17 @@ async function renderSettings(main) {
   let sys = null;
   try { sys = await api('/system'); } catch { /* optional */ }
   const s = STATE.settings;
+  const updStatusText = (sysInfo) => {
+    const u = sysInfo && sysInfo.update;
+    if (!u) return '';
+    if (u.applying) return t('upd.applying');
+    if (u.lastError) return t('upd.error', { e: u.lastError });
+    if (u.available && u.latest) return t('upd.available', { v: u.latest.version || '?' });
+    if (u.pendingRestart) return t('upd.pending');
+    const cur = (u.current && u.current.version) || APP_VERSION;
+    if (u.lastCheck) return t('upd.upToDate', { v: cur }) + ' · ' + t('upd.lastCheck', { t: fmtDateTime(u.lastCheck) });
+    return t('upd.upToDate', { v: cur });
+  };
   main.innerHTML = `
   <div class="view">
     ${viewHead('settings', 'nav.settings', 'set.sub')}
@@ -1586,6 +1597,26 @@ async function renderSettings(main) {
         <div class="set-body">
           <div class="sr-sub">${esc(t('set.about.body'))}</div>
           <div class="sr-sub mono">v${APP_VERSION} · ${sys && sys.runtime === 'node' ? 'Node.js ' + esc(sys.node || '') + ' · ' + esc(sys.platform || '') + '/' + esc(sys.arch || '') : 'Cloudflare Workers + D1'}</div>
+          <div class="divider"></div>
+          <div class="set-row">
+            <div class="sr-info">
+              <div class="sr-title">${esc(t('upd.title'))}</div>
+              <div class="sr-sub" id="updStatus">${esc(updStatusText(sys))}</div>
+            </div>
+            <div class="chipbar">
+              ${sys && sys.runtime === 'node' && sys.update ? `
+                <button class="btn" id="updCheck">${icon('refresh',14)} ${esc(t('upd.check'))}</button>
+                <button class="btn primary" id="updApply" style="${sys.update.available ? '' : 'display:none'}">${icon('download',14)} ${esc(t('upd.apply'))}</button>
+              ` : ''}
+            </div>
+          </div>
+          ${sys && sys.runtime === 'node' && sys.update ? `
+          <div class="set-row">
+            <div class="sr-info"><div class="sr-title">${esc(t('upd.auto'))}</div><div class="sr-sub">${esc(t('upd.autoSub'))}</div></div>
+            <label class="check-row"><input type="checkbox" id="updAuto" ${sys.update.autoUpdate ? 'checked' : ''} ${sys.update.autoAllowed === false ? 'disabled' : ''} /> ${esc(t('common.enabled'))}</label>
+          </div>` : ''}
+          ${sys && sys.runtime === 'node' && !sys.update ? `<div class="kr-note">${icon('info',12)} ${esc(t('upd.disabled'))}</div>` : ''}
+          ${sys && sys.runtime !== 'node' ? `<div class="kr-note">${icon('info',12)} ${esc(t('upd.workerNote'))}</div>` : ''}
           ${sys ? `<div class="divider"></div>
           <div class="kbd-row">${esc(t('sys.runtime'))} <span class="mono">${esc(sys.runtime)}${sys.memoryMb ? ' · ' + sys.memoryMb + 'MB' : ''}${sys.uptimeSec != null ? ' · ' + Math.round(sys.uptimeSec / 60) + 'm' : ''}</span></div>
           <div class="kbd-row">${esc(t('sys.proxy'))} <span class="mono" dir="ltr">${sys.proxy ? esc(sys.proxy.url) : esc(t('sys.direct'))}</span></div>
@@ -1792,6 +1823,65 @@ async function renderSettings(main) {
     if (await confirmDialog({ text: esc(t('set.resetAll.confirm')), danger: true })) {
       try { await api('/reset', 'POST', { scope: 'everything' }); toastDone(t('set.reset.done')); location.href = '/admin'; } catch { toastErr(); }
     }
+  };
+  /* self-update */
+  const updStatusEl = main.querySelector('#updStatus');
+  const updApplyBtn = main.querySelector('#updApply');
+  const showUpd = (u) => {
+    if (!updStatusEl || !u) return;
+    updStatusEl.textContent = updStatusText({ update: u });
+    if (updApplyBtn) updApplyBtn.style.display = u.available ? '' : 'none';
+  };
+  const updCheckBtn = main.querySelector('#updCheck');
+  if (updCheckBtn) updCheckBtn.onclick = async () => {
+    updCheckBtn.disabled = true;
+    if (updStatusEl) updStatusEl.textContent = t('upd.checking');
+    try {
+      const u = await api('/update', 'POST', { action: 'check' });
+      showUpd(u);
+      if (u.lastError) toast(t('upd.error', { e: u.lastError }), { type: 'bad', icon: 'alert' });
+      else if (u.available && u.latest) toast(t('upd.available', { v: u.latest.version || '?' }), { type: 'info', icon: 'download' });
+      else toastDone(t('upd.checkDone'));
+    } catch { toastErr(); }
+    updCheckBtn.disabled = false;
+  };
+  if (updApplyBtn) updApplyBtn.onclick = async () => {
+    const u = sys && sys.update;
+    const ver = (u && u.latest && u.latest.version) || '';
+    if (!(await confirmDialog({ text: esc(t('upd.confirm', { v: ver })), danger: false }))) return;
+    updApplyBtn.disabled = true;
+    if (updStatusEl) updStatusEl.textContent = t('upd.applying');
+    try {
+      const r = await api('/update', 'POST', { action: 'apply' });
+      if (r.restarted) {
+        toast(t('upd.restarting'), { type: 'info', icon: 'refresh', timeout: 0 });
+        for (let i = 0; i < 30; i++) {
+          await new Promise(res => setTimeout(res, 1000));
+          try { const h = await fetch('/healthz'); if (h.ok) { location.reload(); return; } } catch { }
+        }
+        location.reload();
+      } else {
+        showUpd(r);
+        toastDone(r.updated ? t('upd.updated', { v: ver }) : t('upd.checkDone'));
+      }
+    } catch {
+      /* the server may restart before answering — wait for it and reload */
+      toast(t('upd.restarting'), { type: 'info', icon: 'refresh', timeout: 0 });
+      for (let i = 0; i < 30; i++) {
+        await new Promise(res => setTimeout(res, 1000));
+        try { const h = await fetch('/healthz'); if (h.ok) { location.reload(); return; } } catch { }
+      }
+      toastErr();
+      updApplyBtn.disabled = false;
+    }
+  };
+  const updAutoEl = main.querySelector('#updAuto');
+  if (updAutoEl) updAutoEl.onchange = async () => {
+    try {
+      const u = await api('/update', 'POST', { action: 'config', autoUpdate: updAutoEl.checked });
+      showUpd(u);
+      toastDone(updAutoEl.checked ? t('upd.autoOn') : t('upd.autoOff'));
+    } catch { toastErr(); updAutoEl.checked = !updAutoEl.checked; }
   };
 }
 

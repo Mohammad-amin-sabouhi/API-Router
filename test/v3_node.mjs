@@ -90,7 +90,7 @@ await new Promise(r => proxy.listen(PROXY_PORT, '127.0.0.1', r));
 /* ---------- CLI checks ---------- */
 {
   const v = spawnSync(process.execPath, ['server.js', '--version'], { cwd: NODE_DIR, encoding: 'utf8' });
-  ok(v.status === 0 && v.stdout.trim() === '3.0.0', 'CLI --version prints 3.0.0');
+  ok(v.status === 0 && v.stdout.trim() === '3.1.0', 'CLI --version prints 3.1.0');
   const h = spawnSync(process.execPath, ['server.js', '--help'], { cwd: NODE_DIR, encoding: 'utf8' });
   ok(h.status === 0 && h.stdout.includes('--tunnel') && h.stdout.includes('HTTPS_PROXY'), 'CLI --help lists tunnel + proxy options');
 }

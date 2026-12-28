@@ -6,11 +6,13 @@
    public site, admin panel, smart routing, playground and API.
 
    Run:    node server.js [--port 8787] [--host 0.0.0.0] [--data ./data]
-                          [--tunnel] [--open] [--no-proxy]
+                          [--tunnel] [--open] [--no-proxy] [--no-update]
    Env:    PORT=8787  HOST=0.0.0.0  DATA_DIR=./data  ADMIN_PASSWORD=…
            HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY  (upstream proxy)
            TUNNEL=1  TUNNEL_TOKEN=…  CLOUDFLARED_BIN=…      (Cloudflare Tunnel)
            RELAY_TOKEN=…                                    (this node as relay)
+           UPDATE_CHECK=0  UPDATE_AUTO=0  UPDATE_INTERVAL_HOURS=6
+           UPDATE_REPO=owner/repo  UPDATE_BRANCH=main       (self-update)
    Needs:  Node.js >= 22.5  (zero npm dependencies)
    ===================================================================== */
 'use strict';
@@ -22,7 +24,7 @@ const { Readable } = require('stream');
 
 /* ---------- CLI arguments ---------- */
 function parseArgs(argv) {
-  const out = { port: null, host: null, data: null, tunnel: false, open: false, noProxy: false, help: false, version: false, tunnelToken: null };
+  const out = { port: null, host: null, data: null, tunnel: false, open: false, noProxy: false, noUpdate: false, update: false, help: false, version: false, tunnelToken: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--port' || a === '-p') out.port = argv[++i];
@@ -36,13 +38,16 @@ function parseArgs(argv) {
     else if (a.startsWith('--tunnel-token=')) out.tunnelToken = a.slice(15);
     else if (a === '--open') out.open = true;
     else if (a === '--no-proxy') out.noProxy = true;
+    else if (a === '--no-update') out.noUpdate = true;
+    else if (a === '--update') out.update = true;
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a === '--version' || a === '-v') out.version = true;
   }
   return out;
 }
 const ARGS = parseArgs(process.argv.slice(2));
-const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.0.0' }; } })();
+if (ARGS.noUpdate) process.env.UPDATE_CHECK = '0';
+const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.1.0' }; } })();
 
 if (ARGS.help) {
   console.log(`
@@ -58,6 +63,8 @@ Options:
       --tunnel-token <t>  Named Cloudflare Tunnel token (stable custom hostname)
       --open              Open the admin panel in the default browser
       --no-proxy          Ignore HTTPS_PROXY/HTTP_PROXY/ALL_PROXY env vars
+      --no-update         Disable automatic update checks (GitHub)
+      --update            Check GitHub, apply an update if available, then exit
   -v, --version           Print version
   -h, --help              Show this help
 
@@ -69,6 +76,11 @@ Environment:
   TUNNEL_TOKEN            Named Cloudflare Tunnel token
   CLOUDFLARED_BIN         Path to an existing cloudflared binary
   RELAY_TOKEN             Enable /api/relay on this node (shared secret)
+  UPDATE_CHECK=0          Disable automatic update checks
+  UPDATE_AUTO=0           Check only; never auto-apply or auto-restart
+  UPDATE_INTERVAL_HOURS=6 Periodic update check interval
+  UPDATE_REPO / UPDATE_BRANCH
+                          GitHub repo and branch to update from
 `);
   process.exit(0);
 }
@@ -81,6 +93,25 @@ const DB_FILE = path.join(DATA_DIR, 'router.db');
 const MAX_BODY = 100 * 1024 * 1024; /* 100MB cap (audio/images uploads) */
 if (ARGS.tunnel) process.env.TUNNEL = '1';
 if (ARGS.tunnelToken) process.env.TUNNEL_TOKEN = ARGS.tunnelToken;
+
+/* --update: check GitHub, apply an update if available, then exit (no server) */
+if (ARGS.update) {
+  const { createUpdater } = require('./updater.js');
+  const up = createUpdater({ appDir: __dirname, dataDir: DATA_DIR, env: process.env, log: (m) => console.log(m) });
+  (async () => {
+    const st = await up.check();
+    if (st.lastError) { console.error('update check failed: ' + st.lastError); process.exit(1); }
+    if (!st.available) {
+      console.log(`Already up to date: v${st.current.version}${st.current.commit ? ' (' + st.current.commit.slice(0, 7) + ')' : ''}`);
+      process.exit(0);
+    }
+    console.log(`Updating v${st.current.version} → v${st.latest.version}${st.latest.commit ? ' (' + st.latest.commit.slice(0, 7) + ')' : ''}…`);
+    const res = await up.apply();
+    console.log(res.updated ? `Updated to v${up.status().current.version}` : 'No changes applied');
+    process.exit(res.updated ? 0 : 1);
+  })().catch((e) => { console.error('update failed: ' + String((e && e.message) || e)); process.exit(1); });
+  return;
+}
 
 const worker = require('./core.js');
 
@@ -173,6 +204,48 @@ ENV.__startedAt = Date.now();
 ENV.__memoryMb = () => Math.round(process.memoryUsage().rss / 1048576);
 ENV.__proxy = proxyFetch ? proxyFetch.proxyInfo : null;
 
+/* ---------- self-updater (GitHub check + in-place update + restart) ---------- */
+let activeRequests = 0;
+let restarting = false;
+let updater = null;
+function restartProcess() {
+  if (restarting) return false;
+  restarting = true;
+  let spawned = false;
+  const spawnChild = () => {
+    if (spawned) return;
+    spawned = true;
+    try {
+      const { spawn } = require('child_process');
+      const child = spawn(process.execPath, process.argv.slice(1), { cwd: process.cwd(), env: process.env, stdio: 'inherit' });
+      child.on('error', (e) => console.error('restart failed:', e && e.message));
+    } catch (e) { console.error('restart failed:', e && e.message); }
+    setTimeout(() => {
+      try { if (tunnel) tunnel.shutdown(); } catch { }
+      process.exit(0);
+    }, 250);
+  };
+  try {
+    if (server.listening) {
+      server.close(spawnChild);
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      setTimeout(spawnChild, 700);
+    } else spawnChild();
+  } catch { spawnChild(); }
+  return true;
+}
+try {
+  const { createUpdater } = require('./updater.js');
+  updater = createUpdater({
+    appDir: __dirname, dataDir: DATA_DIR, env: process.env,
+    fetchImpl: proxyFetch || null,
+    log: (msg) => console.log('  ' + msg),
+    canRestart: () => activeRequests === 0,
+    restart: () => restartProcess(),
+  });
+  ENV.__updater = updater;
+} catch (e) { console.warn('updater disabled:', e && e.message); }
+
 /* waitUntil promises are collected and awaited on shutdown */
 const pending = new Set();
 const ctx = () => ({
@@ -246,6 +319,16 @@ async function webResponseToNode(res, out) {
    HTTP server
    ===================================================================== */
 const server = http.createServer(async (req, out) => {
+  activeRequests++;
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    activeRequests = Math.max(0, activeRequests - 1);
+    if (activeRequests === 0 && updater) { try { updater.onIdle(); } catch { } }
+  };
+  out.on('close', done);
+  out.on('finish', done);
   try {
     const webReq = await nodeToWebRequest(req);
     const res = await worker.fetch(webReq, ENV, ctx());
@@ -253,6 +336,8 @@ const server = http.createServer(async (req, out) => {
   } catch (e) {
     if (!out.headersSent) out.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
     out.end(JSON.stringify({ error: { message: 'gateway error: ' + String((e && e.message) || e), type: 'gateway_error' } }));
+  } finally {
+    done();
   }
 });
 server.requestTimeout = 0;      /* long SSE streams */
@@ -271,6 +356,7 @@ setTimeout(() => { worker.scheduled({}, ENV, ctx()).catch(() => { }); }, 20 * 10
 
 /* ---------- graceful shutdown ---------- */
 async function shutdown() {
+  try { if (updater) updater.stop(); } catch { }
   try { if (tunnel) tunnel.shutdown(); } catch { }
   try { await Promise.allSettled([...pending]); } catch { }
   try { ENV.DB.db.close(); } catch { }
@@ -329,12 +415,17 @@ server.listen(PORT, HOST, async () => {
     `  Password: ${ENV.ADMIN_PASSWORD ? 'env ADMIN_PASSWORD' : 'set in the panel on first visit'}`,
     `  Proxy:    ${proxyFetch ? proxyFetch.proxyInfo.url + ' (upstream calls)' : 'direct (no HTTPS_PROXY set)'}`,
     `  Relay:    ${ENV.RELAY_TOKEN ? 'enabled on this node (/api/relay)' : 'client mode (configure in panel → Settings)'}`,
+    `  Update:   ${updater ? (String(process.env.UPDATE_CHECK || '') === '0' ? 'disabled (--no-update)' : 'auto from GitHub (' + (process.env.UPDATE_REPO || 'Mohammad-amin-sabouhi/API-Router') + ')') : 'unavailable'}`,
     '  ─────────────────────────────────────────────────────────────',
     '  Press Ctrl+C to stop',
     '',
   ].join('\n'));
 
   if (ARGS.open) openBrowser(`http://localhost:${PORT}/#Admin`);
+
+  if (updater) {
+    try { updater.autoStart(); } catch (e) { console.log('  Update:   check failed — ' + (e && e.message)); }
+  }
 
   if (tunnel) {
     try {

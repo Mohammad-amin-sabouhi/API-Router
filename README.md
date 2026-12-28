@@ -6,12 +6,27 @@
 
 > 🇬🇧 English summary: API Router is a single-file LLM API gateway with a bilingual public site (docs, tools, live status board, model catalog with pricing) and a full Persian/English admin panel. Deploy it as a Cloudflare Worker (one paste in the dashboard, no terminal) or self-host it anywhere with `node server.js` — same engine, same features. v3 adds multi-account Cloudflare Workers AI (REST), model combos with fallback/round-robin/fastest strategies, Cloudflare Tunnel management for the Node edition, an egress relay (`/api/relay`) and HTTP/SOCKS5 upstream proxy support for restricted networks, RTK-style token saver, output styles, hedged requests, per-key RPM limits, Docker support and more.
 
-نسخه: **3.0.0** · لایسنس: MIT
+نسخه: **3.1.0** · لایسنس: MIT
+
+---
+
+## نصب سریع (یک دستور)
+
+```bash
+# مک / لینوکس
+curl -fsSL https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.sh | bash
+# ویندوز (PowerShell)
+irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
+```
+
+این دستور آخرین نسخه را از گیت‌هاب استعلام و دانلود می‌کند، در `./api-router` نصب می‌کند (داده‌های قبلی حفظ می‌شوند) و از آن به بعد برنامه در هر اجرا خودش را در صورت وجود نسخه‌ی جدیدتر به‌روز می‌کند. راهنمای کامل: [INSTALL.md](INSTALL.md)
 
 ---
 
 ## فهرست
 
+- [نصب سریع (یک دستور)](#نصب-سریع-یک-دستور)
+- [قابلیت‌های جدید نسخه ۳.۱ (نصب سریع و به‌روزرسانی خودکار)](#قابلیتهای-جدید-نسخه-۳۱-نصب-سریع-و-بهروزرسانی-خودکار)
 - [قابلیت‌های جدید نسخه ۳ (ابر، تونل، رله و ترکیب‌ها)](#قابلیتهای-جدید-نسخه-۳-ابر-تونل-رله-و-ترکیبها)
 - [قابلیت‌های جدید نسخه ۲.۲ (سایت دوزبانه)](#قابلیتهای-جدید-نسخه-۲۲-سایت-دوزبانه)
 - [قابلیت‌های جدید نسخه ۲.۱ (هوش مدل)](#قابلیتهای-جدید-نسخه-۲۱-هوش-مدل)
@@ -27,6 +42,18 @@
 - [پنل مدیریت](#پنل-مدیریت)
 - [سایت عمومی](#سایت-عمومی)
 - [رفع اشکال](#رفع-اشکال)
+
+---
+
+## قابلیت‌های جدید نسخه ۳.۱ (نصب سریع و به‌روزرسانی خودکار)
+
+| قابلیت | توضیح |
+| --- | --- |
+| **نصب سریع با یک دستور** | `install.sh` برای مک/لینوکس و `install.ps1` (و `install-windows.bat`) برای ویندوز: استعلام آخرین کامیت از GitHub API، دانلود آرشیو سورس، نصب در `./api-router` (یا مسیر دلخواه)، حفظ `data/` در به‌روزرسانی و نوشتن `.version.json`. راهنمای کامل در [INSTALL.md](INSTALL.md). |
+| **به‌روزرسانی خودکار** | در هر بار اجرا (و هر ۶ ساعت در حین اجرا) نسخه/کامیت جدید از گیت‌هاب بررسی می‌شود؛ در صورت وجود نسخه‌ی جدیدتر، آرشیو دانلود و فایل‌ها جایگزین (با حفظ `data/`) و برنامه خودکار راه‌اندازی مجدد می‌شود. اگر درخواستی در جریان باشد، راه‌اندازی مجدد به پایان آن موکول می‌شود. |
+| **کنترل از پنل** | تنظیمات → درباره: نمایش نسخه‌ی فعلی/آخرین نسخه، دکمه‌ی «بررسی به‌روزرسانی»، «به‌روزرسانی و راه‌اندازی مجدد» و کلید خاموش/روشن کردن به‌روزرسانی خودکار. |
+| **کنترل از خط فرمان** | `node server.js --update` (بررسی و نصب و خروج)، `--no-update` (غیرفعال‌کردن بررسی)، و متغیرهای `UPDATE_CHECK=0`، `UPDATE_AUTO=0`، `UPDATE_INTERVAL_HOURS`، `UPDATE_REPO`، `UPDATE_BRANCH`، `UPDATE_RESTART=0`. |
+| **بدون وابستگی** | خواندن آرشیو tar.gz با `zlib` و یک tar-reader کوچک داخلی انجام می‌شود؛ نه `tar` خارجی لازم است نه `npm install`. اگر پروکسی بالادست ست شده باشد، به‌روزرسانی هم از آن عبور می‌کند. |
 
 ---
 
@@ -113,10 +140,12 @@
 gateway/
 ├── src/          سورس موتور (Worker) — ۱۲ فایل شماره‌دار که به ترتیب باندل می‌شوند
 ├── ui/           سایت عمومی + پنل مدیریت (letterpress فارسی/انگلیسی)
-├── node/         نسخه Self-host: server.js + core.js + tunnel.js + proxy_fetch.js
+├── node/         نسخه Self-host: server.js + core.js + tunnel.js + proxy_fetch.js + updater.js
 │                 (core.js با build ساخته می‌شود؛ بقیه سورس مستقیم اجرا هستند)
 ├── cloudflare/   worker.js (خروجی آماده) + wrangler.toml.example
-├── test/         تست‌های یکپارچه: ۲۵۰ پایه + ۱۰۶ نسخه ۳ + ۲۳ e2e Node + ۲۷ نسخه ۳ Node
+├── test/         تست‌های یکپارچه: ۲۵۰ پایه + ۱۰۶ نسخه ۳ + ۲۳ e2e Node + ۳۲ نسخه ۳ Node + تست‌های به‌روزرسانی
+├── install.sh / install.ps1 / install-windows.bat  نصب‌کننده‌ی سریع (استعلام از GitHub + دانلود)
+├── INSTALL.md    راهنمای نصب سریع و به‌روزرسانی خودکار
 ├── build.js      بیلدر: dist/worker.js و cloudflare/worker.js + node/core.js
 ├── Dockerfile    ایمیج Node 24 Alpine برای اجرای کانتینری
 ├── docker-compose.yml  سرویس api-router + سرویس اختیاری cloudflared
@@ -162,7 +191,16 @@ node test/v3_node.mjs    # ۲۷ تست نسخه ۳ Node
 
 ## اجرا روی سرور یا سیستم خودتان (Node.js)
 
-پوشه‌ی `node/` را هر جا خواستید کپی کنید و اجرا کنید — **بدون هیچ `npm install`**:
+**نصب سریع با یک دستور** (استعلام از GitHub + دانلود + نصب):
+
+```bash
+# مک / لینوکس
+curl -fsSL https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.sh | bash
+# ویندوز (PowerShell)
+irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
+```
+
+جزئیات بیشتر و گزینه‌ها: [INSTALL.md](INSTALL.md). برای اجرای دستی هم پوشه‌ی `node/` را هر جا خواستید کپی کنید و اجرا کنید — **بدون هیچ `npm install`**:
 
 ```bash
 # ویندوز: دابل‌کلیک روی start-windows.bat
@@ -189,6 +227,8 @@ node server.js --port 3000 --host 127.0.0.1 --data ./data --tunnel --open
 | `--tunnel-token <t>` | توکن تونل نام‌دار Cloudflare (دامنه‌ی ثابت خودتان) |
 | `--open` | باز کردن پنل مدیریت در مرورگر پیش‌فرض |
 | `--no-proxy` | نادیده‌گرفتن متغیرهای پروکسی محیطی |
+| `--no-update` | غیرفعال‌کردن بررسی به‌روزرسانی خودکار |
+| `--update` | بررسی GitHub، نصب به‌روزرسانی در صورت وجود و خروج |
 | `-v, --version` / `-h, --help` | نسخه / راهنما |
 
 - متغیرهای محیطی:
@@ -204,10 +244,17 @@ node server.js --port 3000 --host 127.0.0.1 --data ./data --tunnel --open
 | `CLOUDFLARED_BIN` | — | مسیر `cloudflared` موجود (در غیر این صورت PATH یا `data/bin` یا دانلود خودکار) |
 | `RELAY_TOKEN` | — | فعال‌کردن `/api/relay` روی همین Node (برای رله‌کردن به این سرور) |
 | `RELAY_ALLOW_PRIVATE` | `0` | `1` = اجازه‌ی رله به آدرس‌های خصوصی/لوکال |
+| `UPDATE_CHECK=0` | — | غیرفعال‌کردن بررسی به‌روزرسانی خودکار |
+| `UPDATE_AUTO=0` | — | فقط بررسی؛ بدون نصب/راه‌اندازی مجدد خودکار |
+| `UPDATE_INTERVAL_HOURS` | `6` | فاصله‌ی بررسی دوره‌ای به‌روزرسانی |
+| `UPDATE_REPO` / `UPDATE_BRANCH` | `Mohammad-amin-sabouhi/API-Router` / `main` | ریپو و شاخه‌ی مبدأ به‌روزرسانی |
+| `UPDATE_RESTART=0` | — | اعمال فایل‌ها بدون راه‌اندازی مجدد (برای supervisor) |
 
 **تونل Cloudflare:** با `--tunnel` یا دکمه‌ی «شروع تونل» در پنل → صفحه‌ی «کلادفلر»، یک تونل سریع ساخته می‌شود و آدرس عمومی `https://….trycloudflare.com` نمایش داده می‌شود. برای دامنه‌ی ثابت، تونل نام‌دار را در داشبورد Cloudflare بسازید و توکن آن را در پنل (یا `--tunnel-token`) وارد کنید. اگر `cloudflared` نصب نباشد، پنل دکمه‌ی «دانلود cloudflared» دارد و در صورت فعال بودن «دانلود خودکار» هنگام شروع تونل، باینری مناسب سیستم‌عامل از GitHub دانلود می‌شود. تونل به‌صورت پیش‌فرض از **HTTP/2 روی TCP 443** استفاده می‌کند تا در شبکه‌هایی که QUIC/UDP را می‌بندند هم کار کند؛ برای اجبار به QUIC می‌توانید در «آرگومان‌های اضافه» مقدار `--protocol quic` را وارد کنید.
 
 **پروکسی یا رله:** اگر پرووایدرها از شبکه‌ی شما مستقیم در دسترس نیستند، دو راه دارید: (۱) متغیر `HTTPS_PROXY`/`ALL_PROXY` را ست کنید (HTTP CONNECT یا SOCKS5)، یا (۲) یک Worker را با `RELAY_TOKEN` مستقر کنید و در پنل → تنظیمات → «رله و پروکسی خروجی» آدرس و توکن رله را وارد و فعال کنید.
+
+**به‌روزرسانی خودکار:** برنامه در هر بار اجرا (و هر ۶ ساعت در حین اجرا) نسخه/کامیت جدید را از GitHub بررسی می‌کند و در صورت وجود نسخه‌ی جدیدتر، فایل‌ها را دانلود و جایگزین (با حفظ `data/`) و خودش را راه‌اندازی مجدد می‌کند. در پنل → تنظیمات → درباره هم وضعیت و دکمه‌ی بررسی/به‌روزرسانی و کلید خاموش/روشن کردن آن هست. برای کنترل دستی: `node server.js --update` یا `--no-update`؛ متغیرها: `UPDATE_CHECK=0`، `UPDATE_AUTO=0`، `UPDATE_INTERVAL_HOURS`، `UPDATE_REPO`، `UPDATE_BRANCH`، `UPDATE_RESTART=0`.
 
 **داکر:**
 

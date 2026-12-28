@@ -772,11 +772,48 @@ async function handleAdminApi(request, env, ctx, path, url) {
     }
   }
 
+  /* ---------- self-update (Node self-host: GitHub check + apply + restart) ---------- */
+  if (path === '/api/admin/update' && method === 'GET') {
+    if (env.__updater && typeof env.__updater.status === 'function') {
+      return jsonResp(200, { ok: true, supported: true, ...env.__updater.status() });
+    }
+    return jsonResp(200, {
+      ok: true, supported: false, available: false, runtime: env.__runtime || 'worker',
+      current: { version: APP_VERSION, commit: '' }, note: 'worker_managed',
+    });
+  }
+  if (path === '/api/admin/update' && method === 'POST') {
+    if (!env.__updater) return jsonResp(400, { ok: false, error: 'update_unavailable' });
+    const b = await readBodyJson(request);
+    const action = String(b.action || '');
+    try {
+      if (action === 'check') return jsonResp(200, { ok: true, supported: true, ...(await env.__updater.check()) });
+      if (action === 'apply') {
+        const res = await env.__updater.apply();
+        let restarted = false;
+        if (res.updated && env.__updater.canRestart && env.__updater.canRestart()) {
+          restarted = !!env.__updater.restart();
+        }
+        return jsonResp(200, { ok: true, supported: true, ...env.__updater.status(), updated: !!res.updated, restarted });
+      }
+      if (action === 'config') return jsonResp(200, { ok: true, supported: true, ...env.__updater.configure({ autoUpdate: !!b.autoUpdate }) });
+      if (action === 'restart') {
+        const restarted = !!env.__updater.restart();
+        return jsonResp(200, { ok: true, restarted, ...env.__updater.status() });
+      }
+      return jsonResp(400, { ok: false, error: 'bad_action' });
+    } catch (e) {
+      return jsonResp(500, { ok: false, error: String((e && e.message) || e) });
+    }
+  }
+
   /* ---------- runtime / system info ---------- */
   if (path === '/api/admin/system' && method === 'GET') {
     const site = await getSiteSettings(env);
     let tunnel = null;
     if (env.__tunnel && typeof env.__tunnel.status === 'function') { try { tunnel = await env.__tunnel.status(); } catch { } }
+    let update = null;
+    if (env.__updater && typeof env.__updater.status === 'function') { try { update = env.__updater.status(); } catch { } }
     return jsonResp(200, {
       ok: true, app: APP_NAME, version: APP_VERSION,
       runtime: env.__runtime || 'worker',
@@ -786,6 +823,7 @@ async function handleAdminApi(request, env, ctx, path, url) {
       proxy: env.__proxy || null,
       relay: { enabled: !!site.relayEnabled, url: site.relayUrl || '' },
       tunnel,
+      update,
       cloudflared: env.__tunnel && typeof env.__tunnel.binaryInfo === 'function' ? await env.__tunnel.binaryInfo() : null,
     });
   }
