@@ -85,13 +85,26 @@ irm .../install.ps1 -OutFile install.ps1
 
 ## اجرا
 
+بعد از نصب سریع، در هر ترمینال جدید کافی است بنویسید:
+
+```bash
+api-router
+```
+
+این دستور سرور را اجرا می‌کند و پنل مدیریت را در مرورگر باز می‌کند. آرگومان‌ها هم پشتیبانی می‌شوند: `api-router --port 3000`، `api-router --tunnel`، `api-router --no-update` و… . اگر سرور از قبل روی همان پورت در حال اجرا باشد، `api-router` دوباره آن را باز می‌کند (بدون خطای «پورت اشغال است»).
+
+- در مک/لینوکس: `~/.local/bin/api-router` ساخته می‌شود و در صورت نیاز `~/.local/bin` به PATH پوسته‌های `.bashrc` / `.zshrc` / `.profile` اضافه می‌شود.
+- در ویندوز: `%LOCALAPPDATA%\api-router\bin\api-router.cmd` (و نسخه‌ی Git Bash) ساخته و به PATH کاربر اضافه می‌شود؛ در ترمینال جدید `api-router` را بنویسید.
+
+روش‌های دستی:
+
 ```bash
 cd api-router
 node server.js            # یا: ./start-macos-linux.sh  /  start-windows.bat
 ```
 
 - پنل مدیریت: `http://localhost:8787/admin` (آدرس `/` هم مستقیم به پنل هدایت می‌شود)
-- تونل Cloudflare: `node server.js --tunnel` (یا `start-windows-tunnel.bat`)
+- تونل Cloudflare: `api-router --tunnel` یا `node server.js --tunnel` (یا `start-windows-tunnel.bat`)
 
 > **سیستم و ایجنت‌ها (فقط نسخه‌ی Node):** بعد از ورود به پنل، صفحه‌ی «سیستم و ایجنت‌ها» ایجنت‌های کدنویسی نصب‌شده (Claude Code، Codex، Cline، opencode، DeepSeek Harness، Hermes، Antigravity) و مدل‌های محلی (Ollama، LM Studio و…) را تشخیص می‌دهد و امکان اتصال یک‌کلیکی آن‌ها به روتر را می‌دهد. جزئیات در [README](README.md#قابلیتهای-جدید-نسخه-۳۲-سیستم-و-ایجنتها).
 
@@ -147,6 +160,14 @@ curl -fsSL https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/ma
 irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
 ```
 
-The installer queries the GitHub API for the latest commit on `main`, downloads the source archive, installs the Node edition into `./api-router` (or `--dir` / `-InstallDir`), preserves `data/`, writes `.version.json`, and prints the run command.
+The installer queries the GitHub API for the latest commit on `main`, downloads the source archive, installs the Node edition into `./api-router` (or `--dir` / `-InstallDir`), preserves `data/`, writes `.version.json`, and installs the `api-router` command on your PATH (`~/.local/bin/api-router` on macOS/Linux, `%LOCALAPPDATA%\api-router\bin\api-router.cmd` on Windows).
+
+After installing, just run:
+
+```bash
+api-router
+```
+
+It starts the server and opens the admin panel in your browser (arguments pass through: `api-router --port 3000`, `api-router --tunnel`, …). If the panel is already running on that port, it simply opens it again.
 
 **Auto-update:** on every start (and every 6 hours while running) the app checks GitHub; if a newer version/commit exists it downloads the archive, replaces the app files (keeping `data/`), and restarts itself. Manage it in the panel under **Settings → About**, or with `node server.js --update`, `--no-update`, and the `UPDATE_*` environment variables listed above.

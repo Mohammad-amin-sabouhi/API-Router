@@ -17,7 +17,7 @@ function jsonLS(k, v) { try { if (v === undefined) return JSON.parse(localStorag
 function savePrefs() { jsonLS(PREFS_KEY, UI_PREFS); }
 
 /* ---------- global state ---------- */
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 let STATE = {
   authed: false, needSetup: false, passMode: 'stored',
   site: { name: 'API Router', tagline: '' },

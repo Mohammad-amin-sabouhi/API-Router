@@ -247,7 +247,7 @@ try {
   for (const f of ['server.js', 'core.js', 'agents.js', 'updater.js', 'tunnel.js', 'proxy_fetch.js']) {
     fs.copyFileSync(path.join(NODE_DIR, f), path.join(srvApp, f));
   }
-  fs.writeFileSync(path.join(srvApp, 'package.json'), JSON.stringify({ name: 'api-router', version: '3.2.0' }));
+  fs.writeFileSync(path.join(srvApp, 'package.json'), JSON.stringify({ name: 'api-router', version: '3.3.0' }));
   buildFakeHome(srvHome, process.platform);
   const PORT = 18798;
   const srvEnv = {

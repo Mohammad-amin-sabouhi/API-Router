@@ -272,6 +272,9 @@ try {
   ok(psText.includes('api.github.com/repos/') && psText.includes('codeload.github.com/') && psText.includes('.version.json'), 'install.ps1 queries GitHub, downloads archive and writes .version.json');
   const instDoc = fs.readFileSync(path.join(ROOT_DIR, 'INSTALL.md'), 'utf8');
   ok(instDoc.includes('install.sh | bash') && instDoc.includes('install.ps1 | iex'), 'INSTALL.md contains one-line install commands');
+  ok(shText.includes('api-router') && shText.includes('exec node server.js --open') && shText.includes('.local/bin'), 'install.sh installs the api-router launcher on PATH');
+  ok(psText.includes('api-router.cmd') && psText.includes('node server.js --open') && psText.includes('SetEnvironmentVariable("Path"'), 'install.ps1 installs the api-router command and adds it to PATH');
+  ok(instDoc.includes('api-router'), 'INSTALL.md documents the api-router command');
 } finally {
   if (serverProc) {
     try { serverProc.kill('SIGINT'); } catch { }

@@ -86,7 +86,7 @@ fs.mkdirSync(nodeOutDir, { recursive: true });
 fs.writeFileSync(path.join(nodeOutDir, 'core.js'), nodeCore);
 fs.writeFileSync(path.join(nodeOutDir, 'package.json'), JSON.stringify({
   name: 'api-router',
-  version: '3.2.0',
+  version: '3.3.0',
   description: 'API Router — self-hosted LLM gateway (same engine as the Cloudflare Worker)',
   main: 'server.js',
   scripts: { start: 'node server.js', tunnel: 'node server.js --tunnel', test: 'node ../test/node_e2e.mjs' },

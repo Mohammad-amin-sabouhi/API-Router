@@ -15,8 +15,17 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 
 ## اجرا
 
+بعد از نصب سریع با یک دستور، در هر ترمینال جدید کافی است بنویسید:
+
+```bash
+api-router
+```
+
+سرور اجرا و پنل مدیریت در مرورگر باز می‌شود. آرگومان‌ها هم پشتیبانی می‌شوند (`api-router --port 3000`، `api-router --tunnel`، `api-router --no-update` و…). اگر سرور از قبل روی همان پورت در حال اجرا باشد، `api-router` همان پنل را باز می‌کند. این دستور در مک/لینوکس در `~/.local/bin/api-router` و در ویندوز در `%LOCALAPPDATA%\api-router\bin\api-router.cmd` نصب و به PATH اضافه می‌شود.
+
 | سیستم | روش |
 | --- | --- |
+| همه (بعد از نصب سریع) | `api-router` |
 | ویندوز | دابل‌کلیک روی `start-windows.bat` |
 | ویندوز + تونل Cloudflare | دابل‌کلیک روی `start-windows-tunnel.bat` |
 | مک / لینوکس | `./start-macos-linux.sh` (یا `./start-macos-linux.sh --tunnel`) |

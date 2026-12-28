@@ -47,13 +47,14 @@ function parseArgs(argv) {
 }
 const ARGS = parseArgs(process.argv.slice(2));
 if (ARGS.noUpdate) process.env.UPDATE_CHECK = '0';
-const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.2.0' }; } })();
+const PKG = (() => { try { return require('./package.json'); } catch { return { version: '3.3.0' }; } })();
 
 if (ARGS.help) {
   console.log(`
 API Router v${PKG.version} — self-hosted LLM gateway (zero dependencies)
 
 Usage: node server.js [options]
+       api-router [options]   (after the quick installer — starts and opens the panel)
 
 Options:
   -p, --port <n>          HTTP port (default 8787, env PORT)
@@ -388,14 +389,46 @@ function openBrowser(url) {
     const { spawn } = require('child_process');
     const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
     const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-    spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref();
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true });
+    child.on('error', () => { /* no browser / xdg-open on this machine */ });
+    child.unref();
   } catch { /* best effort */ }
+}
+
+function portInUse() {
+  console.error(`\n  Port ${PORT} is already in use. Try: node server.js --port ${PORT + 1}\n`);
+  process.exit(1);
 }
 
 server.on('error', (e) => {
   if (e && e.code === 'EADDRINUSE') {
-    console.error(`\n  Port ${PORT} is already in use. Try: node server.js --port ${PORT + 1}\n`);
-    process.exit(1);
+    /* If API Router itself is already serving this port, just open the panel. */
+    const probeHost = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
+    let done = false;
+    const finish = (isRouter) => {
+      if (done) return;
+      done = true;
+      if (!isRouter) return portInUse();
+      const url = `http://localhost:${PORT}/admin`;
+      console.log(`\n  API Router is already running — panel: ${url}\n`);
+      if (ARGS.open) openBrowser(url);
+      process.exit(0);
+    };
+    try {
+      const req = http.get({ host: probeHost, port: PORT, path: '/healthz', timeout: 1500 }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(body); } catch { }
+          finish(!!(j && j.ok && j.app === 'API Router'));
+        });
+      });
+      req.on('timeout', () => { req.destroy(); finish(false); });
+      req.on('error', () => finish(false));
+    } catch { finish(false); }
+    return;
   }
   console.error('server error:', e && e.message);
   process.exit(1);

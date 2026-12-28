@@ -6,7 +6,7 @@
 
 > 🇬🇧 English summary: API Router is a single-file LLM API gateway with a bilingual public site (docs, tools, live status board, model catalog with pricing) and a full Persian/English admin panel. Deploy it as a Cloudflare Worker (one paste in the dashboard, no terminal) or self-host it anywhere with `node server.js` — same engine, same features. v3 adds multi-account Cloudflare Workers AI (REST), model combos with fallback/round-robin/fastest strategies, Cloudflare Tunnel management for the Node edition, an egress relay (`/api/relay`) and HTTP/SOCKS5 upstream proxy support for restricted networks, RTK-style token saver, output styles, hedged requests, per-key RPM limits, Docker support and more.
 
-نسخه: **3.2.0** · لایسنس: MIT
+نسخه: **3.3.0** · لایسنس: MIT
 
 ---
 
@@ -26,6 +26,7 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 ## فهرست
 
 - [نصب سریع (یک دستور)](#نصب-سریع-یک-دستور)
+- [قابلیت‌های جدید نسخه ۳.۳ (دستور api-router)](#قابلیتهای-جدید-نسخه-۳۳-دستور-api-router)
 - [قابلیت‌های جدید نسخه ۳.۲ (سیستم و ایجنت‌ها)](#قابلیتهای-جدید-نسخه-۳۲-سیستم-و-ایجنتها)
 - [قابلیت‌های جدید نسخه ۳.۱ (نصب سریع و به‌روزرسانی خودکار)](#قابلیتهای-جدید-نسخه-۳۱-نصب-سریع-و-بهروزرسانی-خودکار)
 - [قابلیت‌های جدید نسخه ۳ (ابر، تونل، رله و ترکیب‌ها)](#قابلیتهای-جدید-نسخه-۳-ابر-تونل-رله-و-ترکیبها)
@@ -43,6 +44,23 @@ irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/inst
 - [پنل مدیریت](#پنل-مدیریت)
 - [سایت عمومی](#سایت-عمومی)
 - [رفع اشکال](#رفع-اشکال)
+
+---
+
+## قابلیت‌های جدید نسخه ۳.۳ (دستور `api-router`)
+
+بعد از نصب سریع، دیگر لازم نیست دستور طولانی `node server.js` را بنویسید — در هر ترمینال جدید کافی است بنویسید:
+
+```bash
+api-router
+```
+
+| قابلیت | توضیح |
+| --- | --- |
+| **دستور سراسری `api-router`** | نصب‌کننده‌ی سریع این دستور را می‌سازد و به PATH اضافه می‌کند: در مک/لینوکس `~/.local/bin/api-router` (با افزودن خودکار `~/.local/bin` به `.bashrc` / `.zshrc` / `.profile` در صورت نیاز) و در ویندوز `%LOCALAPPDATA%\api-router\bin\api-router.cmd` (به‌همراه نسخه‌ی Git Bash) با افزودن به PATH کاربر. |
+| **اجرای سرور + باز شدن پنل** | `api-router` سرور را اجرا می‌کند و پنل مدیریت را در مرورگر باز می‌کند. همه‌ی آرگومان‌ها پاس می‌شوند: `api-router --port 3000`، `api-router --tunnel`، `api-router --no-update`، `api-router --update` و… . |
+| **بدون خطای «پورت اشغال است»** | اگر API Router از قبل روی همان پورت در حال اجرا باشد، `api-router` با بررسی `/healthz` تشخیص می‌دهد و همان پنل را باز می‌کند (خروجی موفق، بدون خطا). اگر برنامه‌ی دیگری پورت را گرفته باشد، همان پیام قبلی نمایش داده می‌شود. |
+| **باز شدن مرورگر روی سرورهای بدون نمایشگر** | اگر `xdg-open` یا مرورگر موجود نباشد، سرور بدون خطا بالا می‌آید و فقط آدرس پنل را چاپ می‌کند. |
 
 ---
 
@@ -219,7 +237,15 @@ curl -fsSL https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/ma
 irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
 ```
 
-جزئیات بیشتر و گزینه‌ها: [INSTALL.md](INSTALL.md). برای اجرای دستی هم پوشه‌ی `node/` را هر جا خواستید کپی کنید و اجرا کنید — **بدون هیچ `npm install`**:
+جزئیات بیشتر و گزینه‌ها: [INSTALL.md](INSTALL.md). بعد از نصب سریع، در هر ترمینال جدید فقط بنویسید:
+
+```bash
+api-router
+```
+
+سرور اجرا و پنل مدیریت در مرورگر باز می‌شود (`api-router --port 3000`، `api-router --tunnel` و بقیه‌ی آرگومان‌ها هم کار می‌کنند؛ اگر سرور از قبل در حال اجرا باشد همان پنل باز می‌شود). نصب‌کننده این دستور را در مک/لینوکس در `~/.local/bin/api-router` و در ویندوز در `%LOCALAPPDATA%\api-router\bin\api-router.cmd` می‌سازد و به PATH اضافه می‌کند.
+
+برای اجرای دستی هم پوشه‌ی `node/` را هر جا خواستید کپی کنید و اجرا کنید — **بدون هیچ `npm install`**:
 
 ```bash
 # ویندوز: دابل‌کلیک روی start-windows.bat

@@ -1,5 +1,5 @@
 # =====================================================================
-# API Router — quick installer / updater for Windows (PowerShell)
+# API Router - quick installer / updater for Windows (PowerShell)
 #
 #   irm https://raw.githubusercontent.com/Mohammad-amin-sabouhi/API-Router/main/install.ps1 | iex
 #
@@ -8,6 +8,9 @@
 #   -Repo <owner/repo>   GitHub repo (default: Mohammad-amin-sabouhi/API-Router)
 #   -Branch <name>       branch (default: main)
 #   -Run                 start the server after installing
+#
+# After installing, run `api-router` in any terminal (CMD / PowerShell / Git Bash)
+# to start the server and open the admin panel.
 # =====================================================================
 param(
   [string]$InstallDir = "",
@@ -102,9 +105,31 @@ try {
   $meta = @{ version = $ver; commit = $sha; updatedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json
   [System.IO.File]::WriteAllText((Join-Path $InstallDir ".version.json"), $meta, (New-Object System.Text.UTF8Encoding($false)))
 
+  # ---------- global `api-router` command ----------
+  $binDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "api-router\bin" } else { Join-Path $env:USERPROFILE ".api-router\bin" }
+  New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $cmdBody = "@echo off`r`nchcp 65001 >nul`r`ncd /d `"$InstallDir`"`r`nnode server.js --open %*`r`n"
+  [System.IO.File]::WriteAllText((Join-Path $binDir "api-router.cmd"), $cmdBody, $utf8NoBom)
+  $shDir = $InstallDir -replace '\\', '/'
+  $shBody = "#!/usr/bin/env bash`n# API Router launcher - starts the local server and opens the admin panel.`ncd `"$shDir`" && exec node server.js --open `"`$@`"`n"
+  [System.IO.File]::WriteAllText((Join-Path $binDir "api-router"), $shBody, $utf8NoBom)
+
+  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+  if (-not $userPath) { $userPath = "" }
+  $parts = @($userPath -split ';' | Where-Object { $_ -and $_.Trim() })
+  $hasBin = $false
+  foreach ($p in $parts) { if ($p.TrimEnd('\') -ieq $binDir.TrimEnd('\')) { $hasBin = $true } }
+  if (-not $hasBin) {
+    [Environment]::SetEnvironmentVariable("Path", (($parts + $binDir) -join ';'), "User")
+  }
+  if (($env:Path -split ';') -notcontains $binDir) { $env:Path = "$binDir;$env:Path" }
+
   Say ""
   Say ("API Router v{0} {1} successfully." -f $ver, $(if ($updating) { "updated" } else { "installed" }))
   Say "Folder:   $InstallDir"
+  Say "Command:  api-router   (starts the server and opens the panel)"
+  Say "          open a new terminal first if the command is not recognized yet"
   Say "Run:      cd `"$InstallDir`"; node server.js"
   Say "Or:       double-click start-windows.bat (or start-windows-tunnel.bat for a Cloudflare tunnel)"
   Say "Panel:    http://localhost:8787/#Admin"
@@ -113,7 +138,7 @@ try {
 
   if ($Run) {
     Set-Location $InstallDir
-    & node server.js
+    & node server.js --open
   }
 } finally {
   try { Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue } catch { }

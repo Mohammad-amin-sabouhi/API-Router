@@ -1,6 +1,6 @@
 /* Node.js self-host e2e — boots server.js on a port with a local mock
    upstream and exercises the full stack (D1 file, admin, chat, SSE). */
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -82,6 +82,12 @@ await waitBoot();
 console.log('gateway ready :', PORT);
 
 try {
+  console.log('== node e2e: api-router shortcut behavior ==');
+  const dup = spawnSync(process.execPath, ['server.js', '--no-update', '--no-proxy'], {
+    cwd: NODE_DIR, env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR }, encoding: 'utf8', timeout: 15000,
+  });
+  ok(dup.status === 0 && /already running/.test((dup.stdout || '') + (dup.stderr || '')), 'second start on the same port detects the running panel and exits cleanly');
+
   console.log('== node e2e: health & pages ==');
   let r = await api('GET', '/healthz');
   ok(r.json && r.json.ok === true && r.json.app === 'API Router' && r.json.db === true, 'healthz ok (db file bound)');
